@@ -52,7 +52,7 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 
 ## 入れ方
 
-1. [**最新版のzipをダウンロード**](../../releases/latest/download/kinmuhyo.zip)（またはこのリポジトリの `kinmuhyo/` フォルダ）
+1. [**kinmuhyo.zip をダウンロード**](download/kinmuhyo.zip)（開いた画面の右上「⬇（Download raw file）」ボタン）
 2. 使っているAIに追加する
 
 | AI | 追加のしかた |
@@ -117,7 +117,7 @@ A. 前回のHTMLかExcelをアップロードして「続きから」と伝え�
 
 ```bash
 python3 -m unittest discover -s tests     # テスト（標準ライブラリのみ）
-python3 build_zip.py                       # dist/kinmuhyo.zip を作成
+python3 build_zip.py                       # download/kinmuhyo.zip を作り直す（変更したら一緒にコミット）
 python3 kinmuhyo/scripts/kinmuhyo.py --help
 ```
 

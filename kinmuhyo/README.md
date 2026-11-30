@@ -29,7 +29,7 @@ AIが読むのはスクリプトが出す数行の要約だけなので、25人�
 ## インストール
 
 このフォルダ（`kinmuhyo/`）を zip にしたもの、またはフォルダそのものを各AIに追加します。
-zip は [Releases](https://github.com/moo-go-blind/LLMkinmuhyo/releases/latest) からダウンロードするか、リポジトリのルートで `python3 build_zip.py` を実行すると `dist/kinmuhyo.zip` にできます。
+zip はリポジトリの [`download/kinmuhyo.zip`](https://github.com/moo-go-blind/LLMkinmuhyo/blob/main/download/kinmuhyo.zip) からダウンロードできます（ルートで `python3 build_zip.py` を実行すると作り直せます）。
 
 | AI | 追加方法 |
 |---|---|

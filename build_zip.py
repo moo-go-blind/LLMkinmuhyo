@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""skills/kinmuhyo を各AIにアップロードできる zip にまとめる。
+"""kinmuhyo/ を各AIにアップロードできる zip にまとめる（download/ はリポジトリに含めて配布する）。
 
-  python3 skills/build_zip.py   →  skills/dist/kinmuhyo.zip
+  python3 build_zip.py   →  download/kinmuhyo.zip
 """
 
 import os
@@ -9,7 +9,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "kinmuhyo")
-DIST = os.path.join(HERE, "dist")
+DIST = os.path.join(HERE, "download")
 
 
 def main() -> None:
