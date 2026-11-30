@@ -53,6 +53,7 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 ## 入れ方
 
 1. [**kinmuhyo.zip をダウンロード**](download/kinmuhyo.zip)（開いた画面の右上「⬇（Download raw file）」ボタン）
+   - **Geminiアプリ**は [**kinmuhyo_gemini.zip**](download/kinmuhyo_gemini.zip) のほうを使ってください（SKILL.md がzipのいちばん上にある版。普通の版だと「SKILL.md が含まれていません」と出ます）
 2. 使っているAIに追加する
 
 | AI | 追加のしかた |
@@ -60,6 +61,7 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 | Claude（claude.ai・デスクトップアプリ） | 設定 → 機能 → スキル → zipをアップロード（「コード実行とファイル作成」をオン） |
 | ChatGPT | Skills → Create → Upload from your computer でzipをアップロード |
 | Claude Code | `~/.claude/skills/kinmuhyo/` にフォルダを置く |
+| Geminiアプリ（Mac・Web・スマホ） | スキルの画面で **kinmuhyo_gemini.zip** をアップロード |
 | Google Antigravity | ワークスペースの `.agents/skills/kinmuhyo/`、または `~/.gemini/config/skills/kinmuhyo/` |
 | Codex など SKILL.md 対応のAI | 各ツールのスキル用フォルダに `kinmuhyo/` を置く |
 
