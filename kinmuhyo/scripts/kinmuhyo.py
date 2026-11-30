@@ -6,7 +6,7 @@
   python3 kinmuhyo.py import-prev 前月.xlsx|.csv|.pdf [--map 記号=種類 ...]
   python3 kinmuhyo.py prev-template --prev-month 2026-12   （画像・スキャンPDFを書き起こす見本CSV）
   python3 kinmuhyo.py show [--staff 名前] [--unconfirmed] [--full]
-  python3 kinmuhyo.py generate [--seconds 60] [--keep]
+  python3 kinmuhyo.py generate [--seconds 40] [--keep]
   python3 kinmuhyo.py edit '[{"op":"cell","staff":"青木","date":"12","code":"休"}]' [--regen]
   python3 kinmuhyo.py check
   python3 kinmuhyo.py restore 手で直した.xlsx|.csv|.html
@@ -159,7 +159,7 @@ def cmd_show(args):
 def _strict(state, seconds, keep, seed=1):
     """ルールを必ず守る表を作る。作れなければ (None, 失敗理由) を返す。"""
     res = solve_strict(state, seconds=seconds, keep=keep, seed=seed)
-    if res["status"] == "ok":
+    if res["status"] in ("ok", "ok_estimated"):
         return res, None
     eng = res["engine"]
     hints = bottlenecks(eng)
@@ -173,6 +173,14 @@ def _strict(state, seconds, keep, seed=1):
     return res, fail
 
 
+def _ok_text(res) -> str:
+    if res["status"] == "ok_estimated":
+        return ("確定したルールはすべて満たしています。ただし前月から推定した設定（要確認）のうち"
+                f"{len(res['estimate'])}か所は合わせられませんでした → 下の[要確認]を伝え、推定の設定が正しいか確認してもらってください"
+                "（設定を直して --regen すると、その設定で作り直します）。")
+    return "必須ルールはすべて満たしています" + ("（希望などは最適）。" if res.get("optimal") else "（時間内でいちばん良い案）。")
+
+
 def cmd_generate(args):
     out = _out(args)
     state = model.load(out)
@@ -183,7 +191,7 @@ def cmd_generate(args):
         state["locks"] = {}
         state["forced"] = {}
     before = state.get("schedule") if args.keep else None
-    seconds = args.seconds if args.seconds is not None else 60.0
+    seconds = args.seconds if args.seconds is not None else 40.0
     res, fail = _strict(state, seconds, args.keep, args.seed)
     if fail:
         state["lastFailure"] = fail
@@ -196,8 +204,7 @@ def cmd_generate(args):
     state.pop("lastFailure", None)
     model.add_log(state, f"generate keep={args.keep}")
     head = [f"勤務表を{'調整' if args.keep and before else '作成'}しました（{state['period']['start']}〜{state['period']['end']}、"
-            f"{len(state['staff'])}人、{res['seconds']}秒）。必須ルールはすべて満たしています"
-            + ("（希望などは最適）。" if res.get("optimal") else "（時間内でいちばん良い案）。")]
+            f"{len(state['staff'])}人、{res['seconds']}秒）。" + _ok_text(res)]
     moved = changed_cells(before, schedule, res["engine"].days, state.get("locks") or {})
     if moved:
         head.append("自動で調整した他のセル: " + "、".join(moved))
@@ -229,7 +236,7 @@ def cmd_edit(args):
     model.add_log(new, "edit: " + " / ".join(msgs)[:200])
     if args.regen and new.get("schedule"):
         before = new["schedule"]
-        res, fail = _strict(new, args.seconds or 60.0, True, args.seed)
+        res, fail = _strict(new, args.seconds or 40.0, True, args.seed)
         if fail:
             lines = ["この変更をすると、ルールをすべて守る勤務表を作れません。変更は反映していません（元の勤務表のまま）。",
                      "依頼された変更: " + " / ".join(msgs)] + failure_text(fail)
@@ -239,7 +246,7 @@ def cmd_edit(args):
         new["stale"] = False
         new.pop("lastFailure", None)
         moved = changed_cells(before, new["schedule"], res["engine"].days, new.get("locks") or {})
-        head.append("勤務表を調整しました（必須ルールはすべて満たしています）。"
+        head.append("勤務表を調整しました。" + _ok_text(res)
                     + ("自動で変えた他のセル: " + "、".join(moved) if moved else "他のセルは変更なし。"))
         _finish(new, out, head, solve_info="厳密計算")
     else:
@@ -327,7 +334,7 @@ def main(argv=None):
     sp.set_defaults(func=cmd_show)
 
     sp = sub.add_parser("generate", help="ルールをすべて守る勤務表を作る（作れなければ理由を出す。--keep で今の表を活かして調整）")
-    sp.add_argument("--seconds", type=float, help="計算時間の上限（秒、既定60）")
+    sp.add_argument("--seconds", type=float, help="計算時間の上限（秒、既定40）")
     sp.add_argument("--seed", type=int, default=1, help="別案を作るとき 2, 3… を指定（同じ条件で違う並びの表）")
     sp.add_argument("--keep", action="store_true")
     sp.add_argument("--reset", action="store_true", help="手修正の固定をすべて外して作り直す")

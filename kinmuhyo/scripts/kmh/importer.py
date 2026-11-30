@@ -547,7 +547,10 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
     if after_post_rest[1]:
         ward["nightAfterRest"] = after_post_rest[0] / after_post_rest[1] >= 0.85
     _infer_staffing(state, raw_rows, dates, holiday_type, sym_of)
-    ward["unconfirmed"] = sorted(set(ward.get("unconfirmed", [])) | {"staffing", "maxConsecutiveWorkDays", "nightAfterRest"})
+    est = {"staffing", "maxConsecutiveWorkDays", "nightAfterRest"}
+    if ward.get("defaultDaysOff") is None:
+        est.add("defaultDaysOff")  # 「土日祝の数」は仮の値
+    ward["unconfirmed"] = sorted(set(ward.get("unconfirmed", [])) | est)
     state["schedule"] = None
     state["locks"] = {}
     state["forced"] = {}

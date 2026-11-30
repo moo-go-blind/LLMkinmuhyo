@@ -72,6 +72,7 @@ class Engine:
         self.holiday_type = [v.is_holiday_type(d) for d in self.days]
         self.weekend_days = [d for d in range(self.D) if self.holiday_type[d]]
         self._build_staff_constraints()
+        self._build_estimated()
         self._build_rules()
         self._build_pairs()
         self._build_requests()
@@ -160,6 +161,19 @@ class Engine:
                 else:
                     self.warnings.append(f"{st['name']} の回数制限「{key}」は勤務記号にないため無視しました。")
             self.limits.append(lims)
+
+    def _build_estimated(self):
+        """前月の表から推定しただけ（要確認のまま）の設定。合わせられなくても表は出し、「要確認」として示す。"""
+        ward_unc = set(self.state["ward"].get("unconfirmed") or [])
+        self.est_staffing = "staffing" in ward_unc
+        self.lv_staffing = "estimate" if self.est_staffing else "hard"
+        self.est_off, self.est_limit, self.est_consec = [], [], []
+        for st in self.staff:
+            unc = set(st.get("unconfirmed") or [])
+            self.est_off.append("daysOff" in unc or (st.get("daysOff") is None and "defaultDaysOff" in ward_unc))
+            self.est_limit.append("limits" in unc)
+            self.est_consec.append("maxConsecutive" in unc
+                                   or (not st.get("maxConsecutive") and "maxConsecutiveWorkDays" in ward_unc))
 
     def _build_rules(self):
         rules = self.state.get("staffing", [])
@@ -465,12 +479,12 @@ class Engine:
                         if name == "看護師" and (lo - val) <= total_gap + 1e-9:
                             continue  # 総人数の不足と同じ内容は重ねて表示しない
                         if issues is not None:
-                            issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                            issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                                 msg=f"{cal.label(self.days[d])} {label}の{name}不足 {_fmt(val)}/{_fmt(lo)}人"))
                     if hi is not None and val > hi + 1e-9:
                         pen += HARD * (val - hi)
                         if issues is not None:
-                            issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                            issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                                 msg=f"{cal.label(self.days[d])} {label}の{name}超過 {_fmt(val)}/上限{_fmt(hi)}人"))
                 if key == 0 and mn and t > mn:
                     pen += W_BALANCE * (t - mn) ** 2
@@ -479,12 +493,12 @@ class Engine:
                 if mn and n < mn:
                     pen += HARD * (mn - n)
                     if issues is not None:
-                        issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                        issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                             msg=f"{cal.label(self.days[d])} 「{self.sym[key]}」不足 {n}/{_fmt(mn)}人"))
                 if mx is not None and n > mx:
                     pen += HARD * (n - mx)
                     if issues is not None:
-                        issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                        issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                             msg=f"{cal.label(self.days[d])} 「{self.sym[key]}」超過 {n}/上限{_fmt(mx)}人"))
         for a, b, scope in self.pairs:
             ca, cb = grid[a][d], grid[b][d]
@@ -516,7 +530,8 @@ class Engine:
         if req is not None and offs != req:
             pen += W_OFFDEV * abs(offs - req)
             if issues is not None:
-                issues.append(Issue(level="hard", cat="days_off", staff=name, msg=f"{name} 公休 {offs}日（必要 {req}日）"))
+                issues.append(Issue(level="estimate" if self.est_off[s] else "hard", cat="days_off", staff=name,
+                                    msg=f"{name} 公休 {offs}日（必要 {req}日）"))
         # 回数上下限
         for key, lo, hi, c in self.limits[s]:
             if c is None:
@@ -526,11 +541,11 @@ class Engine:
             if lo is not None and n < lo:
                 pen += HARD * (lo - n)
                 if issues is not None:
-                    issues.append(Issue(level="hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（下限 {lo}回）"))
+                    issues.append(Issue(level="estimate" if self.est_limit[s] else "hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（下限 {lo}回）"))
             if hi is not None and n > hi:
                 pen += HARD * (n - hi)
                 if issues is not None:
-                    issues.append(Issue(level="hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（上限 {hi}回）"))
+                    issues.append(Issue(level="estimate" if self.est_limit[s] else "hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（上限 {hi}回）"))
         # 連勤・禁止の並び・夜勤後の流れ・勤務可否
         maxc = self.maxc[s]
         run = self.prior_run[s]
@@ -670,7 +685,8 @@ class Engine:
                 where = "前月末"
             else:
                 where = cal.label(first)
-            issues.append(Issue(level="info" if unavoidable else "hard", cat="consecutive", staff=name, day=first,
+            issues.append(Issue(level="info" if unavoidable else ("estimate" if self.est_consec[s] else "hard"),
+                                cat="consecutive", staff=name, day=first,
                                 msg=f"{name} {where}から{run}連勤（上限 {maxc}）" + ("：前月からの続きのため避けられません" if unavoidable else "")))
         return 0.0 if unavoidable else HARD * (run - maxc)
 

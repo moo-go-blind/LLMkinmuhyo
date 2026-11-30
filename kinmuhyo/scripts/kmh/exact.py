@@ -25,6 +25,7 @@ from .engine import (
     Engine,
 )
 
+W_EST = 100000.0  # 推定設定からのはみ出し 1人日あたり（希望などより十分大きく）
 PAIR_BANDS = {"night": (1, 2), "all": (0, 1, 2)}
 BAND_LABEL = {0: "日勤帯", 1: "準夜帯", 2: "夜勤帯"}
 
@@ -80,9 +81,11 @@ INF = float("inf")
 class Builder:
     """Engine が持つ前処理結果（候補記号・固定・必要人数など）から MILP を組み立てる。"""
 
-    def __init__(self, eng: Engine, elastic: bool = False, seed: int = 1, objective: bool = True):
+    def __init__(self, eng: Engine, elastic: bool = False, seed: int = 1, objective: bool = True,
+                 relax_estimated: bool = False):
         self.e = eng
         self.elastic = elastic
+        self.relax_estimated = relax_estimated
         self.seed = seed
         self.objective = objective
         self.m = _Model()
@@ -147,8 +150,21 @@ class Builder:
     def X(self, s, d, codes):
         return [(self.x[(s, d, c)], 1.0) for c in codes if (s, d, c) in self.x]
 
-    def _soft_con(self, terms, lb, ub, kind, detail, weight=1.0):
-        """必須ルール。elastic のときは、はみ出し量（スラック）を許して最小化する。"""
+    def _soft_con(self, terms, lb, ub, kind, detail, weight=1.0, est=False):
+        """必須ルール。elastic のときは、はみ出し量（スラック）を許して最小化する。
+        relax_estimated のときは、前月から推定しただけの設定（est）だけ、大きな罰つきではみ出しを許す。"""
+        if self.relax_estimated and est and not self.elastic:
+            # 推定設定からのはみ出し: 夜勤系の人数不足は重く、同じ日に不足が集中しないよう段階的に重くする
+            w = W_EST * (3.0 if kind == "staffing" and detail[1] in (1, 2) else 1.0)
+            for side, sign, ok in (("under", 1.0, lb > -INF), ("over", -1.0, ub < INF)):
+                if not ok:
+                    continue
+                for k, mult in enumerate((1.0, 3.0, 6.0)):
+                    sv = self.m.var(0.0, 1.0 if k < 2 else INF, w * mult, integer=False)
+                    self.slacks.append((sv, kind, detail + (side,)))
+                    terms = terms + [(sv, sign)]
+            self.m.con(terms, lb, ub)
+            return
         if self.elastic:
             if lb > -INF:
                 sl = self.m.var(0.0, INF, weight, integer=False)
@@ -237,7 +253,7 @@ class Builder:
                 terms = []
                 for t in days:
                     terms += self._work_terms(s, t)
-                self._soft_con(terms, -INF, maxc - const, "consecutive", (s, max(i, 0)))
+                self._soft_con(terms, -INF, maxc - const, "consecutive", (s, max(i, 0)), est=e.est_consec[s])
 
     def _days_off_and_limits(self):
         e = self.e
@@ -247,7 +263,7 @@ class Builder:
                 terms = []
                 for d in range(e.D):
                     terms += self.X(s, d, [e.OFF])
-                self._soft_con(terms, req, req, "days_off", (s,))
+                self._soft_con(terms, req, req, "days_off", (s,), est=e.est_off[s])
             for key, lo, hi, c in e.limits[s]:
                 terms = []
                 if c is None:
@@ -257,7 +273,7 @@ class Builder:
                     for d in range(e.D):
                         terms += self.X(s, d, [c])
                 self._soft_con(terms, lo if lo is not None else -INF, hi if hi is not None else INF,
-                               "limit", (s, key))
+                               "limit", (s, key), est=e.est_limit[s])
 
     def band_terms(self, d, band, who=None, leader=False, newcomer=False):
         e = self.e
@@ -288,23 +304,23 @@ class Builder:
                 typ, key, mn, mx, nmin, cmin, lmin, nwmax, _ = rule
                 if typ == "band":
                     self._soft_con(self.band_terms(d, key), mn or -INF, mx if mx is not None else INF,
-                                   "staffing", (d, key, "人数"))
+                                   "staffing", (d, key, "人数"), est=e.est_staffing)
                     if key == 0 and mn:
                         self.day_min[d] = mn
                     if nmin:
-                        self._soft_con(self.band_terms(d, key, "nurse"), nmin, INF, "staffing", (d, key, "看護師"))
+                        self._soft_con(self.band_terms(d, key, "nurse"), nmin, INF, "staffing", (d, key, "看護師"), est=e.est_staffing)
                     if cmin:
-                        self._soft_con(self.band_terms(d, key, "care"), cmin, INF, "staffing", (d, key, "介護職"))
+                        self._soft_con(self.band_terms(d, key, "care"), cmin, INF, "staffing", (d, key, "介護職"), est=e.est_staffing)
                     if lmin:
-                        self._soft_con(self.band_terms(d, key, leader=True), lmin, INF, "staffing", (d, key, "リーダー"))
+                        self._soft_con(self.band_terms(d, key, leader=True), lmin, INF, "staffing", (d, key, "リーダー"), est=e.est_staffing)
                     if nwmax is not None:
-                        self._soft_con(self.band_terms(d, key, newcomer=True), -INF, nwmax, "staffing", (d, key, "新人"))
+                        self._soft_con(self.band_terms(d, key, newcomer=True), -INF, nwmax, "staffing", (d, key, "新人"), est=e.est_staffing)
                 else:
                     terms = []
                     for s in range(e.S):
                         terms += self.X(s, d, [key])
                     self._soft_con(terms, mn or -INF, mx if mx is not None else INF, "staffing",
-                                   (d, ("code", key), "人数"))
+                                   (d, ("code", key), "人数"), est=e.est_staffing)
 
     # ---------------- なるべく（目的関数） ----------------
     def _piecewise(self, terms, target, weight, segs=3):
@@ -410,7 +426,7 @@ class Builder:
             integrality=np.array(m.integer),
             bounds=Bounds(np.array(m.lb, dtype=float), np.array(m.ub, dtype=float)),
             constraints=[LinearConstraint(A, np.array(lo, dtype=float), np.array(hi, dtype=float))],
-            options={"time_limit": float(seconds), "disp": False, "mip_rel_gap": 1e-3},
+            options={"time_limit": float(seconds), "disp": False, "mip_rel_gap": 0.01},
         )
         return res
 
@@ -437,6 +453,8 @@ def solve_strict(state: dict, seconds: float = 60.0, keep: bool = False, seed: i
 
     戻り値 status:
       ok         … 必須ルールをすべて満たす表（schedule）
+      ok_estimated … 確定したルールはすべて満たすが、前月から推定しただけの設定（要確認）と合わない所がある表
+                     （estimate に一覧）。推定設定を確認してもらう前提で出す
       infeasible … 必須ルールを満たす表は存在しない（problems に最低限破る必要があるもの）
       timeout    … 時間内に見つからなかった（不可能とは限らない）
       error      … 検証で違反が見つかった等（表は出さない）
@@ -451,15 +469,29 @@ def solve_strict(state: dict, seconds: float = 60.0, keep: bool = False, seed: i
     b = Builder(eng, seed=seed)
     res = b.solve(seconds)
     elapsed = time.time() - t0
-    if res.x is not None and res.status in (0, 1):
+
+    def accept(eng, b, res, status):
         _load_grid(eng, b.grid_from(res.x))
-        hard = [i for i in eng.issues() if i["level"] == "hard"]
+        issues = eng.issues()
+        hard = [i for i in issues if i["level"] == "hard"]
         if hard:
-            return {"status": "error", "engine": eng, "seconds": round(elapsed, 1),
+            return {"status": "error", "engine": eng, "seconds": round(time.time() - t0, 1),
                     "problems": OrderedDict([("内部チェックで見つかった違反", [i["msg"] for i in hard])]),
                     "note": "計算結果を確認したところルール違反が見つかったため、勤務表は出力しません（不具合の可能性）。"}
-        return {"status": "ok", "engine": eng, "schedule": eng.schedule_dict(), "seconds": round(elapsed, 1),
-                "optimal": res.status == 0}
+        est = [i["msg"] for i in issues if i["level"] == "estimate"]
+        return {"status": "ok_estimated" if est else "ok", "engine": eng, "schedule": eng.schedule_dict(),
+                "seconds": round(time.time() - t0, 1), "optimal": res.status == 0, "estimate": est}
+
+    if res.x is not None and res.status in (0, 1):
+        return accept(eng, b, res, "ok")
+    has_est = eng.est_staffing or any(eng.est_off) or any(eng.est_limit) or any(eng.est_consec)
+    if res.status == 2 and has_est:
+        # 前月から推定しただけの設定は、合わせられなくてもよい（要確認として示す）。確定したルールは守る
+        eng2 = Engine(state, base_schedule=base, load_schedule=keep)
+        b2 = Builder(eng2, seed=seed, relax_estimated=True)
+        res2 = b2.solve(max(10.0, seconds - (time.time() - t0)))
+        if res2.x is not None and res2.status in (0, 1):
+            return accept(eng2, b2, res2, "ok_estimated")
     if res.status == 2:
         problems, note, near = explain(state, keep, max(10.0, seconds / 2))
         return {"status": "infeasible", "engine": eng, "near": near, "seconds": round(time.time() - t0, 1),

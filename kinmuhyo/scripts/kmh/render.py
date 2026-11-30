@@ -149,11 +149,27 @@ def issues_text(issues: list[dict], limit: int = 12) -> list[str]:
     hard = [i for i in issues if i["level"] == "hard"]
     soft = [i for i in issues if i["level"] == "soft"]
     info = [i for i in issues if i["level"] == "info"]
+    est = [i for i in issues if i["level"] == "estimate"]
     lines = []
     if hard:
         lines.append(f"⚠ この勤務表はルール違反が{len(hard)}件あるため未完成です（手で変えた・強制した・設定を変えた等）。"
                      "完成した表として渡さず、違反の内容を伝えてください。")
-    lines.append(f"ルール違反: {len(hard)}件 / 希望どおりでない等: {len(soft)}件" + (f" / 注意: {len(info)}件" if info else ""))
+    lines.append(f"ルール違反: {len(hard)}件" + (f" / 推定の設定と合わない所（要確認）: {len(est)}件" if est else "")
+                 + f" / 希望どおりでない等: {len(soft)}件" + (f" / 注意: {len(info)}件" if info else ""))
+    if est:
+        # 同じ内容（日付以外）をまとめる: 「夜勤帯の人数不足 2/3人 × 20日（1/4, 1/5, …）」
+        import re as _re
+
+        grouped: dict[str, list[str]] = {}
+        for i in est:
+            m = _re.match(r"^(\d+/\d+)\([^)]*\) (.*)$", i["msg"])
+            key, day = (m.group(2), m.group(1)) if m else (i["msg"], "")
+            grouped.setdefault(key, []).append(day)
+        for key, days in list(grouped.items())[:limit]:
+            ds = [d for d in days if d]
+            lines.append(f"[要確認] {key}" + (f" × {len(ds)}日（{', '.join(ds[:6])}{' …' if len(ds) > 6 else ''}）" if ds else ""))
+        if len(grouped) > limit:
+            lines.append(f"[要確認] …ほか{len(grouped) - limit}種類（HTMLのチェック結果タブ参照）")
     for title, group in (("[違反]", hard), ("[希望]", soft)):
         for i in group[:limit]:
             lines.append(f"{title} {i['msg']}")

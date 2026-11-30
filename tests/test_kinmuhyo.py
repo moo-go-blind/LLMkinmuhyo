@@ -412,5 +412,34 @@ class WeirdImportTest(unittest.TestCase):
         self.assertEqual(exact.solve_strict(st, seconds=60)["status"], "ok")
 
 
+class EstimateTest(unittest.TestCase):
+    """前月から推定しただけ（要確認）の設定は、合わなくても表を作り [要確認] で示す。"""
+
+    def test_estimated_staffing_bends_but_confirmed_rules_hold(self):
+        st = sample_state(nurses=14, care=2)
+        st["ward"]["unconfirmed"] = ["staffing"]
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "ok_estimated", res.get("note"))
+        issues = res["engine"].issues()
+        self.assertEqual([i for i in issues if i["level"] == "hard"], [])
+        est = [i for i in issues if i["level"] == "estimate"]
+        self.assertTrue(est)
+        self.assertTrue(all(i["cat"] == "staffing" for i in est))
+        # 夜勤帯の不足は1日に集中させない（0人の夜を作らない）
+        self.assertFalse(any("夜勤帯の人数不足 0/" in i["msg"] for i in est), [i["msg"] for i in est])
+
+    def test_confirmed_staffing_still_fails(self):
+        st = sample_state(nurses=14, care=2)
+        st["ward"]["unconfirmed"] = []
+        self.assertEqual(exact.solve_strict(st, seconds=60)["status"], "infeasible")
+
+    def test_bundled_sample_works_as_is(self):
+        path = os.path.join(ROOT, "examples", "sample_prev_2026-12.xlsx")
+        st = model.new_state(month="2027-01")
+        import_previous(st, path)
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "ok", res.get("note"))
+
+
 if __name__ == "__main__":
     unittest.main()

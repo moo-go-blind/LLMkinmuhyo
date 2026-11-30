@@ -40,7 +40,9 @@ zip はリポジトリの [`download/kinmuhyo.zip`](https://github.com/moo-go-bl
 | Google Antigravity | ワークスペースの `.agents/skills/kinmuhyo/`、または全体用 `~/.gemini/config/skills/kinmuhyo/` |
 | その他（SKILL.md対応のエージェント） | 各ツールのスキル用フォルダに置く |
 
-必要なもの: AIが **Python 3.9以上と scipy を実行できる環境**（コード実行・ファイル作成機能）。Claude・ChatGPT のPython環境には scipy が入っています。自分のパソコンで使う場合は `pip install scipy`。
+必要なもの: AIが **Python 3.9以上を実行できる環境**（コード実行・ファイル作成機能）と **scipy**。
+- Claude・ChatGPT のPython環境には scipy が普通入っています（なければAIが `pip install scipy` を試します）。
+- Claude Code・Antigravity など自分のパソコンで使う場合は、場合によってはインストールが必要です: `python3 -m pip install scipy`
 Geminiアプリ（Web・Mac・スマホ）はスキルの中でPythonを実行できないため使えません。
 画面名やフォルダの場所は各サービスの更新で変わることがあります。
 
@@ -75,4 +77,4 @@ kinmuhyo/
 ## 注意
 
 - 実在の職員名を扱うときは、利用しているAIサービスのデータ取り扱い方針を確認してください。
-- 作られる勤務表は、設定した必須ルールをすべて満たしています。ただし設定（特に前月から推定した値）が正しいかは、必ず人が確認してください。
+- 作られる勤務表は、確定した必須ルールをすべて満たしています。前月から推定しただけの設定は、合わなくても表を作り「要確認」で示します。設定が正しいかは必ず人が確認してください。
