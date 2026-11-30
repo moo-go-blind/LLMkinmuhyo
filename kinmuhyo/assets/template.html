@@ -41,6 +41,11 @@ button.btn:disabled{opacity:.45;cursor:default}
 .seg button{border:0;background:#fff;padding:6px 10px;font:inherit;cursor:pointer}
 .seg button.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
 .notice{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px}
+.copybox{margin-top:10px;padding:10px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-soft)}
+.copybox[hidden]{display:none}
+.copybox textarea{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:8px;border-radius:6px;border:1px solid #c9c9c9;background:#fff;color:#222;margin:6px 0;-webkit-user-select:text;user-select:text}
+.copybox .copymsg{font-size:13px}
+.copybox .copybtns{display:flex;gap:6px;flex-wrap:wrap}
 .notice.danger{background:var(--danger-soft);color:var(--danger);font-size:14px;padding:12px 14px}
 .card.fail{border:2px solid var(--danger)}
 .card.fail h3{font-size:14px;margin:14px 0 6px}
@@ -174,6 +179,15 @@ table.grid thead th.sumh{min-width:46px;white-space:nowrap;padding:0 4px}
       <button class="btn primary" id="copyEdits">チャット用にコピー</button>
       <button class="btn" id="undoEdit">1つ戻す</button>
       <button class="btn" id="clearEdits">すべて取り消す</button>
+      <div class="copybox" id="copyBox" hidden>
+        <div class="copymsg" id="copyMsg"></div>
+        <textarea id="copyText" readonly rows="5"></textarea>
+        <div class="copybtns">
+          <button class="btn" id="copyAgain">もう一度コピー</button>
+          <button class="btn" id="shareText" hidden>共有…</button>
+          <button class="btn" id="copyClose">閉じる</button>
+        </div>
+      </div>
     </div>
     <div class="grid-wrap"><table class="grid" id="grid"></table></div>
     <div class="legend" id="legend"></div>
@@ -465,12 +479,41 @@ function renderEdits(){
 }
 $("undoEdit").onclick = () => { const e = edits.pop(); if (e) { sched[e.staff][e.i] = e.prev; renderEdits(); renderGrid(); } };
 $("clearEdits").onclick = () => { while (edits.length) { const e = edits.pop(); sched[e.staff][e.i] = e.prev; } renderEdits(); renderGrid(); };
-$("copyEdits").onclick = async () => {
+// アプリ内の表示（Claude・ChatGPTのアプリなど）ではクリップボードやダイアログが止められていることがある。
+// そのため、コピーを試すだけでなく、文章を必ずページ内に表示して、手でもコピー・共有できるようにする。
+async function tryCopy(text){
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+  } catch (_) {}
+  try {
+    const ta = $("copyText");
+    ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length);
+    return document.execCommand("copy");
+  } catch (_) { return false; }
+}
+function selectCopyText(){ const ta = $("copyText"); try { ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); } catch (_) {} }
+async function showCopy(text){
+  $("copyBox").hidden = false;
+  $("copyText").value = text;
+  const ok = await tryCopy(text);
+  $("copyMsg").innerHTML = ok
+    ? "<b>コピーしました。</b>チャットに貼り付けてください。<span class='muted'>貼れないときは、下の文を長押し →「すべて選択」→「コピー」してください。</span>"
+    : "<b>この画面では自動でコピーできませんでした。</b>下の文を長押し →「すべて選択」→「コピー」して、チャットに貼ってください。";
+  selectCopyText();
+  $("copyBox").scrollIntoView({block: "nearest"});
+}
+$("copyEdits").onclick = () => {
   const list = netEdits();
   const text = "勤務表を次のように変更して（他はなるべくそのまま）:\n" + list.map(e => `- ${e.staff} ${days[e.i].label}: ${e.from}→${e.to}`).join("\n");
-  try { await navigator.clipboard.writeText(text); toast("コピーしました。チャットに貼り付けてください"); }
-  catch (_) { prompt("この文章をコピーしてチャットに貼ってください", text); }
+  showCopy(text);
 };
+$("copyAgain").onclick = () => showCopy($("copyText").value);
+$("copyClose").onclick = () => { $("copyBox").hidden = true; };
+$("copyText").onclick = selectCopyText;
+if (navigator.share) {
+  $("shareText").hidden = false;
+  $("shareText").onclick = () => navigator.share({text: $("copyText").value}).catch(() => {});
+}
 
 // ---------- downloads ----------
 function download(name, blob){
