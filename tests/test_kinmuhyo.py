@@ -441,5 +441,28 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(res["status"], "ok", res.get("note"))
 
 
+class CapStaffingTest(unittest.TestCase):
+    def test_inferred_day_staffing_is_capped_by_next_month(self):
+        from kmh import importer
+
+        path = os.path.join(ROOT, "examples", "sample_prev_2026-12.xlsx")
+        st = model.new_state(month="2027-01")
+        text = import_previous(st, path)
+        self.assertIn("作る前にユーザーに確認すること（2点", text)
+        self.assertIn("前月の実績は1人あたり", text)
+        weekday = next(r for r in st["staffing"] if r.get("band") == "day" and r["days"] == "weekday")
+        before = weekday["min"]
+        # 公休がもっと多い月なら、配れる人数まで下げる（夜勤は下げない）
+        st["ward"]["defaultDaysOff"] = 15
+        night_before = next(r for r in st["staffing"] if r.get("band") == "night")["min"]
+        capped = importer._cap_staffing(st)
+        self.assertIsNotNone(capped)
+        self.assertLess(weekday["min"], before)
+        self.assertEqual(next(r for r in st["staffing"] if r.get("band") == "night")["min"], night_before)
+        cap = engine.Engine(st, load_schedule=False).capacity()
+        self.assertLessEqual(cap["demand"], cap["supply"])
+        self.assertLessEqual(cap["nurseDemand"], cap["nurseSupply"])
+
+
 if __name__ == "__main__":
     unittest.main()

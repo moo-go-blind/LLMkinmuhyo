@@ -428,6 +428,7 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
     after_post_rest = [0, 0]
     staff_notes: list[str] = []
     leave_requests: list[dict] = []
+    prev_offs: list[int] = []
     for name, job_raw, cells in raw_rows:
         kinds = [k for k, _, _ in cells]
         syms = [sym_of.get(k, "") if k else "" for k in kinds]
@@ -489,6 +490,8 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
             unconfirmed.append("offWeekdays")
         offs = sum(1 for i in act if kinds[i] == "off")
         expected_off = round(sum(1 for i in act if holiday_type[i]))
+        if len(act) == len(cells):
+            prev_offs.append(offs)
         days_off = None
         if abs(offs - expected_off) >= 2 and len(dates) >= 28 and act_ratio >= 0.8:
             days_off = max(0, next_default_off + offs - expected_off)
@@ -555,6 +558,7 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
     state["locks"] = {}
     state["forced"] = {}
     normalize(state)
+    capped = _cap_staffing(state)
 
     # 要約
     lines = [
@@ -596,8 +600,81 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
         f" / 標準公休 {next_default_off}日（土日祝の数）"
     )
     lines.append("推定した配置人数: " + "; ".join(_rule_text(r) for r in state["staffing"]))
+    month = int(start[5:7])
+    if capped:
+        before, after, cap = capped
+        lines.append(
+            f"⚠ 前月どおりの人数（{_day_text(before)}）だと、{month}月は働ける人数が足りません"
+            f"（必要 延べ{cap['demand']}人日 / 公休を除いて働ける 延べ{cap['supply']}人日）。"
+            f"{month}月に配れる人数に合わせて {_day_text(after)} と推定しました（要確認）。")
     lines.append("⚠ リーダー可・新人・職種は記号から分からないことが多いので、必ず確認してください（show で要確認一覧）。")
+    prev_median = sorted(prev_offs)[len(prev_offs) // 2] if prev_offs else None
+    lines.append(f"作る前にユーザーに確認すること（2点。答えをもらってから generate。「そのままでいい」なら推定のまま generate）:")
+    lines.append(f"  1. 必要人数: " + "、".join(_rule_text(r) for r in state["staffing"])
+                 + (f"（前月どおりだと {_day_text(capped[0])} ですが、{month}月は足りないため減らしています）" if capped else ""))
+    lines.append(f"  2. 公休: {month}月は{next_default_off}日（土日祝の数で仮置き）"
+                 + (f"。前月の実績は1人あたり{prev_median}日" if prev_median is not None else ""))
     return "\n".join(lines)
+
+
+def _day_text(mins: dict) -> str:
+    label = {"weekday": "平日日勤", "holiday": "土日祝日勤"}
+    out = []
+    for k, v in mins.items():
+        total, nurse = v
+        out.append(f"{label[k]}{total}人" + (f"（看護師{nurse}人）" if nurse is not None else ""))
+    return "・".join(out)
+
+
+def _cap_staffing(state: dict, margin: float = 0.0):
+    """前月の少ない日から推定した日勤の人数が、来月に働ける人数を超えるなら、配れる人数まで下げる。
+
+    前月に人手の余裕があると、どの日も最低人数より多く配置されているため、推定が高く出る
+    （例: 12月は公休9日・1月は12日）。全体の人数と看護師の人数の両方を見る。
+    夜勤の人数は下げない（安全のため。足りなければ作成時に要確認で出る）。
+    """
+    from .engine import Engine
+
+    rules = {r["days"]: r for r in state["staffing"]
+             if r.get("band") == "day" and r.get("days") in ("weekday", "holiday") and r.get("min")}
+    if not rules or not state["staff"]:
+        return None
+    eng = Engine(state, load_schedule=False)
+    cap = eng.capacity()
+    limit = cap["supply"] - math.ceil(cap["supply"] * margin)
+    nlimit = cap["nurseSupply"] - math.ceil(cap["nurseSupply"] * margin)
+    demand, ndemand = cap["demand"], cap["nurseDemand"]
+    if demand <= limit and ndemand <= nlimit:
+        return None
+    n_days = {"weekday": sum(1 for h in eng.holiday_type if not h), "holiday": sum(1 for h in eng.holiday_type if h)}
+
+    def snap():
+        return {k: (int(r["min"]), int(r["nurseMin"]) if r.get("nurseMin") else None)
+                for k, r in sorted(rules.items(), reverse=True)}
+
+    before = snap()
+    for _ in range(200):
+        if demand <= limit and ndemand <= nlimit:
+            break
+        field = "min" if demand > limit else "nurseMin"
+        cands = [k for k, r in rules.items() if (r.get(field) or 0) > 1]
+        if not cands:
+            break
+        idx = 0 if field == "min" else 1
+        # 平日・土日祝を同じ割合で減らす（同じなら平日から）
+        k = max(cands, key=lambda k: (rules[k][field] / (before[k][idx] or 1), k == "weekday"))
+        r = rules[k]
+        old_n = int(r.get("nurseMin") or 0)
+        if field == "min":
+            r["min"] = int(r["min"]) - 1
+            demand -= n_days[k]
+            care = int(r.get("careMin") or 0)
+            if r.get("nurseMin"):
+                r["nurseMin"] = max(0, min(old_n, r["min"] - care))
+        else:
+            r["nurseMin"] = old_n - 1
+        ndemand -= (old_n - int(r.get("nurseMin") or 0)) * n_days[k]
+    return before, snap(), cap
 
 
 _LABEL_KINDS = [
