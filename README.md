@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" width="720" alt="LLM kinmuhyo（勤務表）ロゴ"></p>
+
 # LLMkinmuhyo — AIに話しかけるだけで作る、看護師の勤務表
 
 **「来月の勤務表つくって。前月のExcel入れとくから、真似して！」**
