@@ -54,18 +54,9 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 
 ## 入れ方
 
-> [!IMPORTANT]
-> **Geminiアプリに入れる方は [kinmuhyo_gemini.zip](download/kinmuhyo_gemini.zip) を使ってください。**
-> 普通の kinmuhyo.zip を入れると「SKILL.md が含まれていません」と出て追加できません。
+1. [**kinmuhyo.zip をダウンロード**](download/kinmuhyo.zip)（開いた画面の右上「⬇（Download raw file）」ボタン）
 
-1. 使うAIに合わせてzipをダウンロード（開いた画面の右上「⬇（Download raw file）」ボタン）
-
-   | 使うAI | ダウンロードするzip |
-   |---|---|
-   | Claude・ChatGPT・そのほか | [**kinmuhyo.zip**](download/kinmuhyo.zip) |
-   | **Geminiアプリ** | [**kinmuhyo_gemini.zip**](download/kinmuhyo_gemini.zip) |
-
-   緑の「Code → Download ZIP」は使わないでください（中身が深いフォルダに入っていて、どのAIでも読めません）。
+   緑の「Code → Download ZIP」は使わないでください（中身が深いフォルダに入っていて、AIが読めません）。
 2. 使っているAIに追加する
 
 | AI | 追加のしかた |
@@ -73,11 +64,15 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 | Claude（claude.ai・デスクトップアプリ） | 設定 → 機能 → スキル → zipをアップロード（「コード実行とファイル作成」をオン） |
 | ChatGPT | Skills → Create → Upload from your computer でzipをアップロード |
 | Claude Code | `~/.claude/skills/kinmuhyo/` にフォルダを置く |
-| Geminiアプリ（Mac・Web・スマホ） | スキルの画面で **kinmuhyo_gemini.zip** をアップロード |
 | Google Antigravity | ワークスペースの `.agents/skills/kinmuhyo/`、または `~/.gemini/config/skills/kinmuhyo/` |
 | Codex など SKILL.md 対応のAI | 各ツールのスキル用フォルダに `kinmuhyo/` を置く |
 
 AI側で **Pythonを実行できること**（コード実行機能）が必要です。追加のライブラリは要りません。
+
+> [!NOTE]
+> **Geminiアプリ（Web・Mac・スマホ）では使えません。** スキルの中でPythonを実行できないためです。
+> Googleのツールで使いたい場合は、Pythonが動く **Google Antigravity** を使ってください。
+
 メニューの名前や場所は各サービスの更新で変わることがあります。
 
 ## まず試してみる
