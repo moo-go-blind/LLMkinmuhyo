@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>勤務表</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#fff; --ink:#1d2330; --muted:#667085; --line:#e3e6ec; --line2:#d0d5dd;
+  --accent:#2f6fde; --accent-soft:#e8f0fd; --danger:#c62828; --danger-soft:#fdecec;
+  --warn:#9c5700; --warn-soft:#fff4d6; --ok:#1e7b45; --ok-soft:#e5f5ea;
+  --sat:#1f4e9e; --sun:#c00000; --sat-bg:#eef4ff; --sun-bg:#fff0f0;
+  --radius:10px; --cell:30px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Hiragino Sans","Meiryo UI","Yu Gothic UI",system-ui,sans-serif}
+header.top{background:var(--panel);border-bottom:1px solid var(--line);padding:14px 20px 0;position:sticky;top:0;z-index:30}
+.title-row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+h1{font-size:19px;margin:0}
+h1 small{font-size:13px;color:var(--muted);font-weight:500;margin-left:8px}
+.badges{display:flex;flex-wrap:wrap;gap:6px}
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:600;border:1px solid transparent;cursor:pointer;background:none}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.danger{background:var(--danger-soft);color:var(--danger)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.info{background:var(--accent-soft);color:var(--accent)}
+nav.tabs{display:flex;gap:2px;margin-top:10px;overflow-x:auto}
+nav.tabs button{border:0;background:none;padding:9px 14px;font:inherit;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+nav.tabs button.active{color:var(--accent);border-bottom-color:var(--accent)}
+main{padding:16px 20px 40px}
+section.tab{display:none}
+section.tab.active{display:block}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.toolbar .spacer{flex:1}
+input[type=search],select{font:inherit;padding:6px 10px;border:1px solid var(--line2);border-radius:8px;background:#fff}
+button.btn{font:inherit;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid var(--line2);background:#fff;cursor:pointer;color:var(--ink)}
+button.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.btn.on{background:var(--warn-soft);border-color:#e6b84c;color:var(--warn)}
+button.btn:disabled{opacity:.45;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:6px 10px;font:inherit;cursor:pointer}
+.seg button.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
+.notice{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--muted)}
+/* schedule grid */
+.grid-wrap{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:auto;max-height:calc(100vh - 190px)}
+table.grid{border-collapse:separate;border-spacing:0;font-size:13px}
+table.grid th,table.grid td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);text-align:center;padding:0;height:var(--cell);min-width:var(--cell)}
+table.grid thead th{position:sticky;background:#fafbfc;z-index:5;font-weight:600}
+table.grid thead tr:nth-child(1) th{top:0;height:24px;font-size:12px}
+table.grid thead tr:nth-child(2) th{top:24px;height:22px;font-size:11px}
+table.grid th.sat{color:var(--sat);background:var(--sat-bg)}
+table.grid th.sun{color:var(--sun);background:var(--sun-bg)}
+table.grid .name{position:sticky;left:0;z-index:4;background:#fff;text-align:left;padding:0 8px;min-width:150px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.grid thead .name{z-index:7}
+table.grid .name .role{display:inline-flex;gap:2px;margin-left:4px;vertical-align:1px}
+.chip{display:inline-block;border-radius:4px;padding:0 4px;font-size:10.5px;font-weight:700;line-height:16px}
+.chip.dl{background:#e8f0fd;color:#2f6fde}.chip.nl{background:#ede7fb;color:#5b3fc4}.chip.nw{background:#e5f5ea;color:#1e7b45}.chip.pt{background:#f1f2f4;color:#667085}
+.chip.care{background:#fff1e6;color:#b45309}
+td.c{position:relative;cursor:default;font-weight:600}
+td.c.prior{color:#98a2b3;background:#f6f7f8 !important;font-weight:500}
+td.c.lock::before{content:"";position:absolute;left:0;top:0;border-top:7px solid #667085;border-right:7px solid transparent}
+td.c.forced::before{border-top-color:var(--danger)}
+td.c.bad{box-shadow:inset 0 0 0 2px var(--danger)}
+td.c.edited{box-shadow:inset 0 0 0 2px #e6a700}
+td.c .rq{position:absolute;right:2px;top:2px;width:6px;height:6px;border-radius:50%}
+td.c .rq.met{background:#2e9d5b}td.c .rq.unmet{background:#e8590c}
+td.c.dim{opacity:.25}
+td.sum{background:#fafbfc;font-variant-numeric:tabular-nums;min-width:44px;padding:0 4px}
+td.sum.ng{color:var(--danger);font-weight:700;background:var(--danger-soft)}
+tr.foot td{background:#fafbfc;font-size:12px;color:var(--muted)}
+tr.foot td.short{color:var(--danger);background:var(--danger-soft);font-weight:700}
+tr.foot td.name{font-weight:600;color:var(--ink)}
+tr.sep td{height:8px;border:0;background:var(--bg)}
+tr.hl td.name{background:#fffbe6}
+body.editing td.c:not(.prior){cursor:pointer}
+body.editing td.c:not(.prior):hover{outline:2px solid var(--accent);outline-offset:-2px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--muted);margin:8px 2px}
+.legend span.sw{display:inline-block;min-width:22px;padding:0 3px;border:1px solid var(--line2);border-radius:4px;text-align:center;color:var(--ink);font-weight:700;margin-right:3px}
+/* popover */
+.pop{position:fixed;z-index:50;background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 8px 28px rgba(16,24,40,.18);padding:8px;display:none;max-width:280px}
+.pop .who{font-size:12px;color:var(--muted);margin:0 2px 6px}
+.pop .opts{display:flex;flex-wrap:wrap;gap:4px}
+.pop .opts button{min-width:40px;padding:5px 6px;border:1px solid var(--line2);border-radius:6px;font:inherit;font-weight:700;cursor:pointer}
+.pop .opts button small{display:block;font-size:9.5px;font-weight:500;color:var(--muted)}
+/* edits */
+.edits{background:var(--warn-soft);border:1px solid #f1d38a;border-radius:var(--radius);padding:10px 14px;margin-bottom:10px;display:none}
+.edits ul{margin:6px 0;padding-left:18px;max-height:120px;overflow:auto;font-size:13px}
+/* settings */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px}
+.tile b{display:block;font-size:22px;line-height:1.2}
+.tile span{font-size:12px;color:var(--muted)}
+.tile.warn{border-color:#f1d38a;background:var(--warn-soft)}
+.cols2{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.4fr);gap:14px}
+@media (max-width:860px){.cols2{grid-template-columns:1fr}}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:0}
+dl.kv dt{color:var(--muted)}
+dl.kv dd{margin:0;font-weight:600}
+table.t{border-collapse:collapse;width:100%;font-size:13px}
+table.t th,table.t td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+table.t th{background:#fafbfc;font-weight:600;color:#475467;position:sticky;top:0;z-index:1;white-space:nowrap}
+table.t td.num{text-align:center;font-variant-numeric:tabular-nums}
+table.t tr.unc td{background:#fffcf2}
+table.t tr:hover td{background:#f7f9fc}
+.code-chip{display:inline-block;min-width:22px;text-align:center;border:1px solid var(--line2);border-radius:4px;padding:0 4px;margin:1px;font-weight:700;font-size:12px}
+.code-chip.off{opacity:.3;text-decoration:line-through}
+.uc{display:inline-block;background:var(--warn-soft);color:var(--warn);border-radius:4px;padding:0 5px;margin:1px;font-size:11.5px;font-weight:600}
+.dash{color:#b0b6c0}
+.scroll{overflow:auto;max-height:70vh}
+/* issues */
+.issue-group{margin-bottom:12px}
+.issue-group h3{font-size:14px;margin:0 0 6px}
+.issue{padding:6px 10px;border-left:3px solid var(--line2);background:#fff;margin-bottom:4px;border-radius:0 6px 6px 0;font-size:13px}
+.issue.hard{border-left-color:var(--danger)}
+.issue.soft{border-left-color:#e8590c}
+.issue.info{border-left-color:var(--accent)}
+.help p,.help li{max-width:760px}
+code{background:#f1f2f4;border-radius:4px;padding:1px 5px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2330;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;display:none;z-index:60}
+@media print{
+  header.top nav,.toolbar,.edits,.legend,.notice{display:none !important}
+  header.top{position:static;border:0}
+  main{padding:0}
+  section.tab{display:none !important}
+  section#tab-schedule{display:block !important}
+  .grid-wrap{max-height:none;overflow:visible;border:0}
+  table.grid{font-size:9px}
+  table.grid th,table.grid td{height:16px;min-width:16px}
+  table.grid .name{min-width:80px}
+  @page{size:A3 landscape;margin:8mm}
+}
+table.grid thead th.sumh{min-width:46px;white-space:nowrap;padding:0 4px}
+@media (max-width:640px){table.grid .prior{display:none}table.grid .name{min-width:118px}main{padding:12px 10px 40px}header.top{padding:10px 12px 0}.grid-wrap{max-height:calc(100vh - 230px)}}
+</style>
+</head>
+<body>
+<script id="kinmuhyo-data" type="application/json">__KINMUHYO_DATA__</script>
+<header class="top">
+  <div class="title-row">
+    <h1 id="title"></h1>
+    <div class="badges" id="badges"></div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="schedule" class="active">勤務表</button>
+    <button data-tab="settings">設定一覧</button>
+    <button data-tab="issues">チェック結果</button>
+    <button data-tab="help">使い方</button>
+  </nav>
+</header>
+<main>
+  <section class="tab active" id="tab-schedule">
+    <div id="stale"></div>
+    <div class="toolbar">
+      <div class="seg" id="jobFilter"><button data-v="all" class="active">全員</button><button data-v="nurse">看護師</button><button data-v="care">介護職</button></div>
+      <input type="search" id="nameFilter" placeholder="名前で絞り込み">
+      <select id="codeFilter"><option value="">記号を強調…</option></select>
+      <span class="spacer"></span>
+      <button class="btn" id="editToggle" title="セルをクリックして記号を変更できます">✎ 手で直す</button>
+      <button class="btn" id="dlXlsx">Excelで保存</button>
+      <button class="btn" id="dlCsv">CSVで保存</button>
+      <button class="btn" id="print">印刷</button>
+    </div>
+    <div class="edits" id="edits">
+      <b>手で直したセル <span id="editCount"></span></b>
+      <span class="muted">（このページ上の変更です。チャットに貼るか、Excel/CSVで保存してアップロードすると反映できます）</span>
+      <ul id="editList"></ul>
+      <button class="btn primary" id="copyEdits">チャット用にコピー</button>
+      <button class="btn" id="undoEdit">1つ戻す</button>
+      <button class="btn" id="clearEdits">すべて取り消す</button>
+    </div>
+    <div class="grid-wrap"><table class="grid" id="grid"></table></div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section class="tab" id="tab-settings">
+    <div class="tiles" id="tiles"></div>
+    <div class="cols2">
+      <div class="card"><h2>病棟のルール</h2><dl class="kv" id="wardKv"></dl></div>
+      <div class="card"><h2>配置人数（最低〜上限）</h2><div id="staffingTable"></div></div>
+    </div>
+    <div class="card">
+      <div class="toolbar" style="margin-bottom:6px">
+        <h2 style="margin:0">職員ごとの設定</h2>
+        <span class="spacer"></span>
+        <input type="search" id="staffSearch" placeholder="名前で絞り込み">
+        <select id="staffView">
+          <option value="all">全員</option>
+          <option value="unc">要確認ありのみ</option>
+          <option value="night">夜勤ありのみ</option>
+          <option value="leader">リーダー可のみ</option>
+          <option value="custom">標準と違う設定のみ</option>
+        </select>
+        <button class="btn" id="dlStaffCsv">職員設定CSV</button>
+      </div>
+      <div class="scroll"><table class="t" id="staffTable"></table></div>
+    </div>
+    <div class="cols2">
+      <div class="card"><h2>希望・確定予定 <span class="muted" id="reqCount"></span></h2><div class="scroll" style="max-height:340px"><table class="t" id="reqTable"></table></div></div>
+      <div class="card"><h2>勤務記号</h2><div class="scroll" style="max-height:340px"><table class="t" id="codeTable"></table></div></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-issues"><div id="issueList"></div></section>
+
+  <section class="tab help" id="tab-help">
+    <div class="card">
+      <h2>この勤務表の直し方</h2>
+      <ol>
+        <li><b>チャットで頼む</b>：「青木さんの12日を休みにして」「土日の日勤は7人にして」「森さんは水曜固定休」など、そのまま書いてください。</li>
+        <li><b>このページで直す</b>：「✎ 手で直す」→ セルをクリックして記号を選ぶ → 「チャット用にコピー」してチャットに貼る。</li>
+        <li><b>Excelで直す</b>：「Excelで保存」→ 記号や「職員設定」シートを書き換えて保存 → チャットにアップロード。</li>
+      </ol>
+      <p>直したセルは<b>固定</b>（左上の▲）され、作り直しても変わりません。ルールに反する変更は確認されます。どうしても必要なら「無理やりでいいので変更して」と伝えると強制できます（赤い▲）。</p>
+      <p>別のチャットで続けるときは、このHTMLかExcelをアップロードすれば、設定ごと引き継げます。</p>
+    </div>
+    <div class="card"><h2>記号の見方</h2><div id="helpLegend" class="legend"></div>
+      <p class="muted">▲ 固定（手修正）　<span style="color:var(--danger)">▲</span> 強制変更　● 希望どおり　<span style="color:#e8590c">●</span> 希望どおりでない　赤枠 ルール違反</p>
+    </div>
+  </section>
+</main>
+<div class="pop" id="pop"><div class="who" id="popWho"></div><div class="opts" id="popOpts"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+"use strict";
+const DATA = JSON.parse(document.getElementById("kinmuhyo-data").textContent);
+const S = DATA.state;
+const days = DATA.days;
+const codes = S.codes;
+const codeBy = Object.fromEntries(codes.map(c => [c.symbol, c]));
+const color = DATA.colors;
+const JOB = {nurse:"看護師", care:"介護職"};
+const KIND = DATA.kindLabels;
+const LEVEL = {fixed:"確定予定", absolute:"絶対", prefer:"できれば", possible:"可能なら"};
+const NGD = {weekday:"平日", sat:"土", sun:"日", holiday:"祝"};
+const WD = {mon:"月",tue:"火",wed:"水",thu:"木",fri:"金",sat:"土",sun:"日"};
+const FIELD = DATA.fieldLabels;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+const sched = JSON.parse(JSON.stringify(S.schedule || {}));
+const edits = [];
+let editing = false;
+
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",2200);}
+
+// ---------- header ----------
+const hard = DATA.issues.filter(i => i.level === "hard");
+const soft = DATA.issues.filter(i => i.level === "soft");
+const unc = S.staff.filter(s => (s.unconfirmed||[]).length).length + ((S.ward.unconfirmed||[]).length ? 1 : 0);
+const lockedN = Object.values(S.locks||{}).reduce((a, l) => a + l.length, 0);
+$("title").innerHTML = esc(S.ward.name) + " 勤務表<small>" + esc(days[0].full) + " 〜 " + esc(days[days.length-1].full) + "（" + S.staff.length + "人）</small>";
+document.title = S.ward.name + " 勤務表 " + days[0].full.slice(0,7);
+const badges = [];
+if (!S.schedule) badges.push(`<span class="badge info">勤務表は未作成（設定のみ）</span>`);
+else badges.push(hard.length ? `<button class="badge danger" data-go="issues">ルール違反 ${hard.length}件</button>` : `<span class="badge ok">✓ ルール違反なし</span>`);
+if (soft.length) badges.push(`<button class="badge warn" data-go="issues">希望どおりでない等 ${soft.length}件</button>`);
+if (unc) badges.push(`<button class="badge warn" data-go="settings">要確認の設定 ${unc}件</button>`);
+if (lockedN) badges.push(`<span class="badge info">固定セル ${lockedN}</span>`);
+$("badges").innerHTML = badges.join("");
+document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => showTab(b.dataset.go));
+function showTab(name){
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+if (S.stale) $("stale").innerHTML = `<div class="notice">設定が変わったため、この勤務表は古い設定で作られています。チャットで「作り直して」と頼むと、手で直したセルを残したまま調整します。</div>`;
+
+// ---------- lookups ----------
+const issueCells = {};
+for (const i of DATA.issues) if (i.staff && i.day && i.level !== "info") (issueCells[i.staff + "|" + i.day] ||= []).push(i.msg);
+const issueDays = {};
+for (const i of DATA.issues) if (!i.staff && i.day && i.level === "hard") (issueDays[i.day] ||= []).push(i.msg);
+const reqCells = {};
+for (const r of S.requests) (reqCells[r.staff + "|" + r.date] ||= []).push(r);
+const dayIndex = Object.fromEntries(days.map((d, i) => [d.full, i]));
+
+function isRest(sym){const c=codeBy[sym];return c && ["off","paid_leave","other_leave","absent"].includes(c.kind);}
+function reqMet(r, sym){
+  let code = r.code, neg = code.startsWith("!"); if (neg) code = code.slice(1);
+  let met = codeBy[code] && codeBy[code].kind === "off" ? isRest(sym) : sym === code;
+  return neg ? !met : met;
+}
+function cellStyle(sym){ return color[sym] ? `background:#${color[sym]}` : ""; }
+
+// ---------- schedule grid ----------
+const offSym = DATA.offSymbol;
+const nightKinds = ["night","evening","deep_night"];
+function rowStats(name){
+  const row = sched[name] || [];
+  let off=0, night=0, wk=0, paid=0;
+  row.forEach((x, i) => {
+    const c = codeBy[x]; if (!c) return;
+    if (c.kind === "off") off++;
+    if (c.kind === "paid_leave") paid++;
+    if (nightKinds.includes(c.kind)) night++;
+    if (days[i].type !== "wd" && c.work > 0 && c.kind !== "post_night") wk++;
+  });
+  return {off, night, wk, paid};
+}
+function needFor(day, band){
+  let best = null;
+  for (const r of S.staffing){
+    if (r.band !== band) continue;
+    const spec = r.days === day.full ? 3 : r.days === (day.type === "wd" ? "weekday" : "holiday") ? 2 : r.days === "all" ? 1 : 0;
+    if (spec && (!best || spec > best[0])) best = [spec, r];
+  }
+  return best ? best[1] : null;
+}
+const priorDays = 7;
+function renderGrid(){
+  const jf = document.querySelector("#jobFilter .active").dataset.v;
+  const nf = $("nameFilter").value.trim();
+  const cf = $("codeFilter").value;
+  const priorLabels = [];
+  for (let k = priorDays; k >= 1; k--) priorLabels.push(DATA.priorLabels[priorDays - k]);
+  let h = "<thead><tr><th class='name'>氏名</th>";
+  priorLabels.forEach(l => h += `<th class="prior" style="color:#98a2b3">${esc(l.label)}</th>`);
+  days.forEach(d => h += `<th class="${d.type === "wd" ? "" : d.type === "sat" ? "sat" : "sun"}" title="${esc(d.full)}${d.hol ? " 祝日" : ""}">${d.day}</th>`);
+  h += "<th class='sumh'>公休</th><th class='sumh'>夜勤</th><th class='sumh'>土日祝</th><th class='sumh'>有休</th></tr><tr><th class='name' style='font-weight:500;color:#98a2b3'>前月末 →</th>";
+  priorLabels.forEach(l => h += `<th class="prior" style="color:#b0b6c0">${esc(l.wd)}</th>`);
+  days.forEach(d => h += `<th class="${d.type === "wd" ? "" : d.type === "sat" ? "sat" : "sun"}">${d.hol ? "祝" : esc(d.wd)}</th>`);
+  h += "<th>/必要</th><th>回</th><th>回</th><th>日</th></tr></thead><tbody>";
+  for (const st of S.staff){
+    if (jf !== "all" && st.job !== jf) continue;
+    if (nf && !st.name.includes(nf)) continue;
+    const role = [st.dayLeader ? "<span class='chip dl'>日L</span>" : "", st.nightLeader ? "<span class='chip nl'>夜L</span>" : "",
+      st.newcomer ? "<span class='chip nw'>新</span>" : "", st.job === "care" ? "<span class='chip care'>介</span>" : "",
+      st.employment === "part" ? "<span class='chip pt'>非</span>" : ""].join("");
+    h += `<tr data-staff="${esc(st.name)}"><td class="name" title="${esc(st.name)}">${esc(st.name)}<span class="role">${role}</span></td>`;
+    const pr = (S.prior||{})[st.name] || [];
+    const padded = Array(Math.max(0, priorDays - pr.length)).fill("").concat(pr.slice(-priorDays));
+    padded.forEach(x => h += `<td class="c prior">${esc(x)}</td>`);
+    const row = sched[st.name] || [];
+    const locks = new Set((S.locks||{})[st.name] || []);
+    const forced = new Set((S.forced||{})[st.name] || []);
+    days.forEach((d, i) => {
+      const x = row[i] ?? "";
+      const cls = ["c"];
+      if (locks.has(i)) cls.push("lock");
+      if (forced.has(i)) cls.push("forced");
+      const key = st.name + "|" + d.full;
+      const tips = [];
+      if (issueCells[key]) { cls.push("bad"); tips.push(...issueCells[key]); }
+      if (edits.some(e => e.staff === st.name && e.i === i)) cls.push("edited");
+      if (cf && x !== cf) cls.push("dim");
+      let rq = "";
+      if (reqCells[key]) {
+        const allMet = reqCells[key].every(r => reqMet(r, x));
+        rq = `<span class="rq ${allMet ? "met" : "unmet"}"></span>`;
+        reqCells[key].forEach(r => tips.push(`希望(${LEVEL[r.level]}): ${r.code}${r.memo ? " " + r.memo : ""}`));
+      }
+      if (locks.has(i)) tips.push(forced.has(i) ? "強制変更" : "固定（手修正）");
+      h += `<td class="${cls.join(" ")}" data-i="${i}" style="${cellStyle(x)}" title="${esc(tips.join("\n"))}">${esc(x)}${rq}</td>`;
+    });
+    const s = rowStats(st.name);
+    const need = DATA.daysOffTarget[st.name];
+    h += `<td class="sum ${need != null && s.off !== need ? "ng" : ""}">${s.off}/${need ?? "-"}</td><td class="sum">${s.night}</td><td class="sum">${s.wk}</td><td class="sum">${s.paid}</td></tr>`;
+  }
+  // 日ごとの人数
+  h += `<tr class="sep"><td colspan="${days.length + priorDays + 5}"></td></tr>`;
+  const bands = [["day","日勤帯"],["evening","準夜帯"],["night","夜勤帯"]];
+  for (const [band, label] of bands){
+    if (!S.staffing.some(r => r.band === band)) continue;
+    h += `<tr class="foot"><td class="name">${label}</td>` + "<td class='prior'></td>".repeat(priorDays);
+    days.forEach((d, i) => {
+      let n = 0;
+      for (const st of S.staff){ const c = codeBy[(sched[st.name]||[])[i]]; if (c && c.bands.includes(band)) n += c.count; }
+      const r = needFor(d, band);
+      const short = r && r.min && n < r.min - 1e-9 || r && r.max != null && n > r.max + 1e-9;
+      h += `<td class="${short ? "short" : ""}" title="${r ? `必要 ${r.min}${r.max != null ? "〜" + r.max : ""}人` : ""}">${Math.round(n*10)/10}</td>`;
+    });
+    h += "<td colspan=4></td></tr>";
+    h += `<tr class="foot"><td class="name" style="font-weight:400;color:var(--muted)">　必要</td>` + "<td class='prior'></td>".repeat(priorDays);
+    days.forEach(d => { const r = needFor(d, band); h += `<td>${r ? r.min + (r.max != null && r.max !== r.min ? "+" : "") : ""}</td>`; });
+    h += "<td colspan=4></td></tr>";
+  }
+  const codeRules = [...new Set(S.staffing.filter(r => r.code).map(r => r.code))];
+  for (const sym of codeRules){
+    h += `<tr class="foot"><td class="name">「${esc(sym)}」の人数</td>` + "<td class='prior'></td>".repeat(priorDays);
+    days.forEach((d, i) => {
+      let n = 0; for (const st of S.staff) if ((sched[st.name]||[])[i] === sym) n++;
+      let best = null;
+      for (const r of S.staffing) { if (r.code !== sym) continue; const sp = r.days === d.full ? 3 : r.days === (d.type === "wd" ? "weekday" : "holiday") ? 2 : r.days === "all" ? 1 : 0; if (sp && (!best || sp > best[0])) best = [sp, r]; }
+      const r = best && best[1];
+      const bad = r && (r.min && n < r.min || r.max != null && n > r.max);
+      h += `<td class="${bad ? "short" : ""}">${n}</td>`;
+    });
+    h += "<td colspan=4></td></tr>";
+  }
+  h += "</tbody>";
+  $("grid").innerHTML = h;
+}
+$("codeFilter").innerHTML += codes.filter(c => c.enabled || Object.values(sched).some(r => r.includes(c.symbol))).map(c => `<option value="${esc(c.symbol)}">${esc(c.symbol)} ${esc(c.name)}</option>`).join("");
+document.querySelectorAll("#jobFilter button").forEach(b => b.onclick = () => {document.querySelectorAll("#jobFilter button").forEach(x => x.classList.toggle("active", x === b)); renderGrid();});
+$("nameFilter").oninput = renderGrid;
+$("codeFilter").onchange = renderGrid;
+const legendHtml = codes.filter(c => c.enabled || Object.values(sched).some(r => r.includes(c.symbol))).map(c => `<span><span class="sw" style="${cellStyle(c.symbol)}">${esc(c.symbol)}</span>${esc(c.name)}</span>`).join("");
+$("legend").innerHTML = legendHtml + "<span>▲固定　●希望</span>";
+$("helpLegend").innerHTML = legendHtml;
+
+// ---------- editing ----------
+const pop = $("pop");
+$("editToggle").onclick = () => {
+  if (!S.schedule) { toast("まだ勤務表がありません"); return; }
+  editing = !editing; document.body.classList.toggle("editing", editing);
+  $("editToggle").classList.toggle("on", editing);
+  $("editToggle").textContent = editing ? "✎ 直す（オン）" : "✎ 手で直す";
+  if (!editing) pop.style.display = "none";
+};
+$("grid").addEventListener("click", ev => {
+  const td = ev.target.closest("td.c");
+  if (!editing || !td || td.classList.contains("prior")) return;
+  const name = td.parentElement.dataset.staff, i = +td.dataset.i;
+  const cur = (sched[name]||[])[i];
+  $("popWho").textContent = `${name}　${days[i].full.slice(5).replace("-", "/")}(${days[i].wd})　いま「${cur}」`;
+  const solverKinds = ["day","early","late","long_day","night","evening","deep_night","off"];
+  const opts = codes.filter(c => c.symbol === cur || (c.kind !== "absent" && c.kind !== "post_night" && (c.enabled || !solverKinds.includes(c.kind))));
+  $("popOpts").innerHTML = opts.map(c => `<button data-s="${esc(c.symbol)}" style="${cellStyle(c.symbol)}">${esc(c.symbol)}<small>${esc(c.name)}</small></button>`).join("");
+  $("popOpts").querySelectorAll("button").forEach(b => b.onclick = () => { setCell(name, i, b.dataset.s); pop.style.display = "none"; });
+  const r = td.getBoundingClientRect();
+  pop.style.display = "block";
+  pop.style.left = Math.min(window.innerWidth - 290, Math.max(8, r.left - 40)) + "px";
+  pop.style.top = (r.bottom + 6 + 200 > window.innerHeight ? r.top - pop.offsetHeight - 6 : r.bottom + 6) + "px";
+  ev.stopPropagation();
+});
+document.addEventListener("click", ev => { if (!pop.contains(ev.target)) pop.style.display = "none"; });
+function setCell(name, i, sym){
+  const row = sched[name]; const old = row[i]; if (old === sym) return;
+  const before = edits.find(e => e.staff === name && e.i === i);
+  edits.push({staff: name, i, from: before ? before.from : old, to: sym, prev: old});
+  row[i] = sym;
+  const fol = (codeBy[sym]||{}).follow || [];
+  if (fol.length) toast(`「${sym}」の翌日は「${fol.join("・")}」になります（チャットで反映時に自動調整）`);
+  renderEdits(); renderGrid();
+}
+function netEdits(){
+  const m = new Map();
+  for (const e of edits) { const k = e.staff + "|" + e.i; if (!m.has(k)) m.set(k, {staff: e.staff, i: e.i, from: e.from}); m.get(k).to = e.to; }
+  return [...m.values()].filter(e => e.from !== e.to);
+}
+function renderEdits(){
+  const list = netEdits();
+  $("edits").style.display = list.length ? "block" : "none";
+  $("editCount").textContent = list.length + "件";
+  $("editList").innerHTML = list.map(e => `<li>${esc(e.staff)} ${days[e.i].label}(${days[e.i].wd})：${esc(e.from)} → <b>${esc(e.to)}</b></li>`).join("");
+}
+$("undoEdit").onclick = () => { const e = edits.pop(); if (e) { sched[e.staff][e.i] = e.prev; renderEdits(); renderGrid(); } };
+$("clearEdits").onclick = () => { while (edits.length) { const e = edits.pop(); sched[e.staff][e.i] = e.prev; } renderEdits(); renderGrid(); };
+$("copyEdits").onclick = async () => {
+  const list = netEdits();
+  const text = "勤務表を次のように変更して（他はなるべくそのまま）:\n" + list.map(e => `- ${e.staff} ${days[e.i].label}: ${e.from}→${e.to}`).join("\n");
+  try { await navigator.clipboard.writeText(text); toast("コピーしました。チャットに貼り付けてください"); }
+  catch (_) { prompt("この文章をコピーしてチャットに貼ってください", text); }
+};
+
+// ---------- downloads ----------
+function download(name, blob){
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function csvLine(arr){ return arr.map(v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(","); }
+$("dlCsv").onclick = () => {
+  const lines = [csvLine(["氏名","職種", ...days.map(d => `${d.label}(${d.wd})`), "公休", "夜勤"])];
+  for (const st of S.staff) { const s = rowStats(st.name); lines.push(csvLine([st.name, JOB[st.job], ...(sched[st.name] || []), s.off, s.night])); }
+  download(DATA.stem + (netEdits().length ? "_edited" : "") + ".csv", new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv"}));
+};
+$("dlStaffCsv").onclick = () => {
+  const lines = [csvLine(DATA.staffColumns)].concat(DATA.staffRows.map(csvLine));
+  download(DATA.stem + "_staff.csv", new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv"}));
+};
+$("print").onclick = () => window.print();
+$("dlXlsx").onclick = () => {
+  const spec = JSON.parse(JSON.stringify(DATA.spec));
+  const sh = spec.sheets[0], meta = sh.meta;
+  if (meta && S.schedule) {
+    const idx = new Map(sh.cells.map((c, k) => [c[0] + "," + c[1], k]));
+    S.staff.forEach((st, r) => {
+      const row = sched[st.name] || [];
+      row.forEach((x, i) => {
+        const k = idx.get((meta.firstStaffRow + r) + "," + (meta.firstDayCol + i));
+        if (k !== undefined && sh.cells[k][2] !== x) { sh.cells[k][2] = x; sh.cells[k][3] = meta.codeStyles[x] ?? sh.cells[k][3]; }
+      });
+    });
+  }
+  download(DATA.stem + (netEdits().length ? "_edited" : "") + ".xlsx", new Blob([buildXlsx(spec)], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+};
+
+// 最小のxlsx書き出し（Python側 kmh/xlsx.py と同じ形式）
+function xmlEsc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function colL(c){ let s = ""; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; }
+function stylesXml(styles){
+  const fonts = ['<font><sz val="10"/><name val="Meiryo UI"/><family val="2"/></font>'], fontIdx = {"0||": 0};
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], fillIdx = {};
+  const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>', '<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>'];
+  const xfs = styles.map(st => {
+    const fk = `${st.b || 0}|${st.color || ""}|${st.sz || ""}`;
+    if (!(fk in fontIdx)) { fontIdx[fk] = fonts.length; fonts.push("<font>" + (st.b ? "<b/>" : "") + `<sz val="${st.sz || 10}"/>` + (st.color ? `<color rgb="FF${st.color}"/>` : "") + '<name val="Meiryo UI"/><family val="2"/></font>'); }
+    const fi = fontIdx[fk];
+    let fl = 0; if (st.fill) { if (!(st.fill in fillIdx)) { fillIdx[st.fill] = fills.length; fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="FF${st.fill}"/><bgColor indexed="64"/></patternFill></fill>`); } fl = fillIdx[st.fill]; }
+    const bi = st.border ? 1 : 0;
+    let align = ""; if (st.h || st.wrap || st.v) align = `<alignment ${st.h ? `horizontal="${st.h}" ` : ""}vertical="${st.v || "center"}"${st.wrap ? ' wrapText="1"' : ""}/>`;
+    return `<xf numFmtId="0" fontId="${fi}" fillId="${fl}" borderId="${bi}" xfId="0"${fi ? ' applyFont="1"' : ""}${fl ? ' applyFill="1"' : ""}${bi ? ' applyBorder="1"' : ""}` + (align ? ` applyAlignment="1">${align}</xf>` : "/>");
+  });
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<fonts count="${fonts.length}">${fonts.join("")}</fonts><fills count="${fills.length}">${fills.join("")}</fills><borders count="2">${borders.join("")}</borders>` +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' + `<cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs>` +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+}
+function sheetXml(sh){
+  const rows = new Map();
+  for (const [r, c, v, s] of sh.cells) { if (!rows.has(r)) rows.set(r, new Map()); if (!rows.get(r).has(c)) rows.get(r).set(c, [v, s]); }
+  let x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">';
+  if (sh.freeze) { const [fr, fc] = sh.freeze; const act = fr > 1 && fc > 1 ? "bottomRight" : fr > 1 ? "bottomLeft" : "topRight";
+    x += `<sheetViews><sheetView workbookViewId="0" zoomScale="90"><pane ${fc > 1 ? `xSplit="${fc - 1}" ` : ""}${fr > 1 ? `ySplit="${fr - 1}" ` : ""}topLeftCell="${colL(fc)}${fr}" activePane="${act}" state="frozen"/></sheetView></sheetViews>`; }
+  x += '<sheetFormatPr defaultRowHeight="16"/>';
+  const w = Object.keys(sh.widths || {}).sort((a, b) => a - b);
+  if (w.length) x += "<cols>" + w.map(c => `<col min="${c}" max="${c}" width="${sh.widths[c]}" customWidth="1"/>`).join("") + "</cols>";
+  x += "<sheetData>";
+  for (const r of [...rows.keys()].sort((a, b) => a - b)) {
+    x += `<row r="${r}">`;
+    for (const c of [...rows.get(r).keys()].sort((a, b) => a - b)) {
+      const [v, s] = rows.get(r).get(c); const ref = colL(c) + r; const sa = s ? ` s="${s}"` : "";
+      if (v === null || v === "" || v === undefined) { if (s) x += `<c r="${ref}"${sa}/>`; }
+      else if (typeof v === "object" && "f" in v) x += `<c r="${ref}"${sa}><f>${xmlEsc(String(v.f).replace(/^=/, ""))}</f></c>`;
+      else if (typeof v === "boolean") x += `<c r="${ref}"${sa} t="b"><v>${v ? 1 : 0}</v></c>`;
+      else if (typeof v === "number") x += `<c r="${ref}"${sa}><v>${v}</v></c>`;
+      else x += `<c r="${ref}"${sa} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+    }
+    x += "</row>";
+  }
+  x += "</sheetData>";
+  if (sh.merges && sh.merges.length) x += `<mergeCells count="${sh.merges.length}">` + sh.merges.map(([a, b, c, d]) => `<mergeCell ref="${colL(b)}${a}:${colL(d)}${c}"/>`).join("") + "</mergeCells>";
+  x += '<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>';
+  return x;
+}
+function buildXlsx(spec){
+  const files = [];
+  const n = spec.sheets.length;
+  files.push(["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    spec.sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") + "</Types>"]);
+  files.push(["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>']);
+  files.push(["xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+    spec.sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}"${s.hidden ? ' state="hidden"' : ""} r:id="rId${i + 1}"/>`).join("") + '</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>']);
+  files.push(["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    spec.sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+    `<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`]);
+  files.push(["xl/styles.xml", stylesXml(spec.styles)]);
+  spec.sheets.forEach((s, i) => files.push([`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)]));
+  return zipStore(files);
+}
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b){ let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files){
+  const enc = new TextEncoder(); const parts = []; const central = []; let offset = 0;
+  for (const [name, text] of files) {
+    const nb = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true);
+    parts.push(new Uint8Array(h.buffer), nb, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nb.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), nb);
+    offset += 30 + nb.length + data.length;
+  }
+  const size = central.reduce((a, b) => a + b.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)]);
+}
+
+// ---------- settings overview ----------
+function canDoList(st){ return st.canDo === null ? DATA.solverWorkSymbols : st.canDo; }
+const nightSyms = codes.filter(c => nightKinds.includes(c.kind) && c.enabled).map(c => c.symbol);
+const nurses = S.staff.filter(s => s.job === "nurse").length;
+const nightOK = S.staff.filter(s => canDoList(s).some(x => nightSyms.includes(x))).length;
+const tiles = [
+  [S.staff.length, `職員（看護師${nurses}・介護職${S.staff.length - nurses}）`],
+  [nightOK, "夜勤に入れる"],
+  [S.staff.filter(s => s.nightLeader).length, "夜勤リーダー可"],
+  [S.staff.filter(s => s.dayLeader).length, "日勤リーダー可"],
+  [S.staff.filter(s => s.newcomer).length, "新人"],
+  [S.staff.filter(s => s.employment === "part").length, "非常勤"],
+  [S.requests.length, "希望・予定"],
+];
+const uncStaff = S.staff.filter(s => (s.unconfirmed||[]).length).length;
+$("tiles").innerHTML = tiles.map(([n, l]) => `<div class="tile"><b>${n}</b><span>${l}</span></div>`).join("") +
+  `<div class="tile ${uncStaff ? "warn" : ""}"><b>${uncStaff}</b><span>要確認の職員</span></div>`;
+const W = S.ward;
+const wardUnc = new Set(W.unconfirmed || []);
+const ucTag = k => wardUnc.has(k) ? " <span class='uc'>要確認</span>" : "";
+const kv = [
+  ["期間", `${days[0].full} 〜 ${days[days.length - 1].full}（${days.length}日）`],
+  ["勤務方式", {two_shift:"2交代", three_shift:"3交代", mixed:"2交代・3交代混合"}[W.shiftSystem] || W.shiftSystem],
+  ["最大連勤", W.maxConsecutiveWorkDays + "日" + ucTag("maxConsecutiveWorkDays")],
+  ["夜勤明けの翌日", (W.nightAfterRest ? "休み" : "決めない") + ucTag("nightAfterRest")],
+  ["標準の公休数", (W.defaultDaysOff ?? DATA.defaultDaysOff) + "日" + (W.defaultDaysOff == null ? "<span class='muted'>（土日祝の数）</span>" : "")],
+  ["祝日扱い", (S.period.holidays || []).map(d => d.slice(5).replace("-", "/")).join("、") || "なし"],
+  ["禁止の並び", S.forbidden.length ? S.forbidden.map(p => `${esc(p[0])}→${esc(p[1])}`).join("、") : "<span class='dash'>なし</span>"],
+  ["組み合わせNG", S.avoidPairs.length ? S.avoidPairs.map(p => `${esc(p.staff[0])} × ${esc(p.staff[1])}（${p.scope === "all" ? "全勤務" : "夜勤"}）`).join("<br>") : "<span class='dash'>なし</span>"],
+];
+$("wardKv").innerHTML = kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+// staffing matrix
+(function(){
+  const keyOf = r => r.band ? "band:" + r.band : "code:" + r.code;
+  const keys = [...new Set(S.staffing.map(keyOf))];
+  const cols = [...new Set(S.staffing.map(r => r.days))].sort((a, b) => ({weekday: 0, holiday: 1, all: 2}[a] ?? 3) - ({weekday: 0, holiday: 1, all: 2}[b] ?? 3) || String(a).localeCompare(b));
+  const colLabel = d => ({weekday: "平日", holiday: "土日祝", all: "毎日"}[d] || d.slice(5).replace("-", "/"));
+  const rowLabel = k => k.startsWith("band:") ? {day: "日勤帯", evening: "準夜帯", night: "夜勤帯"}[k.slice(5)] : `「${k.slice(5)}」`;
+  let h = "<table class='t'><tr><th></th>" + cols.map(c => `<th>${colLabel(c)}</th>`).join("") + "</tr>";
+  for (const k of keys) {
+    h += `<tr><th>${rowLabel(k)}${k === "band:day" ? ucTag("staffing") : ""}</th>`;
+    for (const c of cols) {
+      const r = S.staffing.find(x => keyOf(x) === k && x.days === c);
+      if (!r) { h += "<td class='dash'>—</td>"; continue; }
+      const sub = [];
+      if (r.nurseMin) sub.push("看" + r.nurseMin);
+      if (r.careMin) sub.push("介" + r.careMin);
+      if (r.leaderMin) sub.push("L" + r.leaderMin);
+      if (r.newcomerMax != null) sub.push("新≤" + r.newcomerMax);
+      h += `<td><b>${r.min ?? 0}${r.max != null && r.max !== r.min ? "〜" + r.max + "人" : r.max != null ? "人" : "人以上"}</b>${sub.length ? `<br><span class='muted' style='font-size:12px'>${sub.join(" ")}</span>` : ""}</td>`;
+    }
+    h += "</tr>";
+  }
+  $("staffingTable").innerHTML = h + "</table><p class='muted' style='font-size:12px;margin:6px 0 0'>看=看護師の最低 介=介護職の最低 L=リーダーの最低 新≤=新人の上限</p>";
+})();
+// staff table
+const reqByStaff = {};
+for (const r of S.requests) (reqByStaff[r.staff] ||= []).push(r);
+function staffCustom(st){ return st.canDo !== null || st.ngDays.length || st.offWeekdays.length || st.daysOff != null || Object.keys(st.limits).length || st.maxConsecutive != null || st.start || st.end; }
+function renderStaff(){
+  const q = $("staffSearch").value.trim(), view = $("staffView").value;
+  let h = "<tr><th>氏名</th><th>職種</th><th>役割</th><th>できる勤務</th><th>勤務しない日</th><th>公休</th><th>回数の上下限</th><th>連勤上限</th><th>希望</th><th>要確認</th><th>メモ</th></tr>";
+  for (const st of S.staff) {
+    if (q && !st.name.includes(q)) continue;
+    if (view === "unc" && !(st.unconfirmed||[]).length) continue;
+    if (view === "night" && !canDoList(st).some(x => nightSyms.includes(x))) continue;
+    if (view === "leader" && !(st.dayLeader || st.nightLeader)) continue;
+    if (view === "custom" && !staffCustom(st)) continue;
+    const can = new Set(canDoList(st));
+    const chips = DATA.solverWorkSymbols.map(sy => `<span class="code-chip ${can.has(sy) ? "" : "off"}" style="${can.has(sy) ? cellStyle(sy) : ""}">${esc(sy)}</span>`).join("");
+    const role = [st.dayLeader ? "<span class='chip dl'>日L</span>" : "", st.nightLeader ? "<span class='chip nl'>夜L</span>" : "", st.newcomer ? "<span class='chip nw'>新人</span>" : ""].join(" ") || "<span class='dash'>—</span>";
+    const ng = [st.ngDays.length ? st.ngDays.map(x => NGD[x]).join("") + "は不可" : "", st.offWeekdays.length ? "毎週" + st.offWeekdays.map(x => WD[x]).join("・") + "休" : "",
+      st.start ? st.start.slice(5).replace("-", "/") + "〜" : "", st.end ? "〜" + st.end.slice(5).replace("-", "/") : ""].filter(Boolean).join("<br>") || "<span class='dash'>—</span>";
+    const lim = Object.entries(st.limits).map(([k, [lo, hi]]) => `${esc(k)} ${lo ?? ""}〜${hi ?? ""}`).join("<br>") || "<span class='dash'>—</span>";
+    const reqs = reqByStaff[st.name] || [];
+    const uc = (st.unconfirmed || []).map(k => `<span class="uc">${esc(FIELD[k] || k)}</span>`).join("") || "<span class='dash'>—</span>";
+    h += `<tr class="${(st.unconfirmed||[]).length ? "unc" : ""}"><td><b>${esc(st.name)}</b></td><td>${JOB[st.job]}${st.employment === "part" ? "<br><span class='chip pt'>非常勤</span>" : ""}</td>` +
+      `<td>${role}</td><td>${chips || "<span class='dash'>なし</span>"}</td><td>${ng}</td>` +
+      `<td class="num">${st.daysOff != null ? "<b>" + st.daysOff + "</b>" : `<span class='muted'>${DATA.daysOffTarget[st.name] ?? "-"}</span>`}</td>` +
+      `<td>${lim}</td><td class="num">${st.maxConsecutive ?? "<span class='dash'>—</span>"}</td>` +
+      `<td class="num" title="${esc(reqs.map(r => r.date.slice(5) + " " + r.code + "(" + LEVEL[r.level] + ")").join("\n"))}">${reqs.length || "<span class='dash'>—</span>"}</td>` +
+      `<td>${uc}</td><td style="max-width:220px">${esc(st.note)}</td></tr>`;
+  }
+  $("staffTable").innerHTML = h;
+}
+$("staffSearch").oninput = renderStaff;
+$("staffView").onchange = renderStaff;
+// requests
+$("reqCount").textContent = S.requests.length + "件";
+$("reqTable").innerHTML = "<tr><th>日付</th><th>氏名</th><th>内容</th><th>強さ</th><th>結果</th></tr>" + S.requests.slice().sort((a, b) => a.date.localeCompare(b.date) || a.staff.localeCompare(b.staff)).map(r => {
+  const i = dayIndex[r.date]; const x = (sched[r.staff] || [])[i];
+  const res = !S.schedule || x === undefined ? "<span class='dash'>—</span>" : reqMet(r, x) ? "<span style='color:var(--ok)'>✓</span>" : `<span style='color:#e8590c'>✗ ${esc(x)}</span>`;
+  return `<tr><td>${r.date.slice(5).replace("-", "/")}</td><td>${esc(r.staff)}</td><td>${esc(r.code.startsWith("!") ? r.code.slice(1) + " 以外" : r.code)}${r.memo ? " <span class='muted'>" + esc(r.memo) + "</span>" : ""}</td><td>${LEVEL[r.level] || r.level}</td><td>${res}</td></tr>`;
+}).join("");
+// codes
+$("codeTable").innerHTML = "<tr><th>記号</th><th>名称</th><th>種類</th><th>時間</th><th>人数</th><th>使用</th></tr>" + codes.map(c =>
+  `<tr><td><span class="code-chip" style="${cellStyle(c.symbol)}">${esc(c.symbol)}</span></td><td>${esc(c.name)}</td><td>${esc(KIND[c.kind] || c.kind)}</td><td>${c.start ? esc(c.start) + "〜" + esc(c.end || "") : "<span class='dash'>—</span>"}</td><td class="num">${c.count || "<span class='dash'>0</span>"}</td><td class="num">${c.enabled ? "○" : "<span class='dash'>×</span>"}</td></tr>`).join("");
+
+// ---------- issues ----------
+(function(){
+  const CAT = {staffing: "配置人数", days_off: "公休数", limit: "回数の上下限", consecutive: "連勤", forbidden: "禁止の並び", sequence: "夜勤の流れ", availability: "勤務できない日・勤務", request: "希望", pair: "組み合わせNG", conflict: "設定の衝突"};
+  let h = "";
+  if (DATA.warnings.length) h += `<div class="card"><h2>お知らせ</h2>${DATA.warnings.map(w => `<div class="issue info">${esc(w)}</div>`).join("")}</div>`;
+  for (const [lvl, title] of [["hard", "ルール違反（直す必要あり）"], ["soft", "希望どおりでない・できれば避けたいこと"], ["info", "注意（前月からの続き・強制変更など）"]]) {
+    const list = DATA.issues.filter(i => i.level === lvl);
+    if (!list.length) continue;
+    const groups = {};
+    list.forEach(i => (groups[i.cat] ||= []).push(i));
+    h += `<div class="card"><h2>${title} ${list.length}件</h2>` + Object.entries(groups).map(([cat, items]) =>
+      `<div class="issue-group"><h3>${CAT[cat] || cat}（${items.length}）</h3>${items.map(i => `<div class="issue ${lvl}">${esc(i.msg)}</div>`).join("")}</div>`).join("") + "</div>";
+  }
+  if (!h) h = `<div class="card"><h2>✓ 問題は見つかりませんでした</h2><p class="muted">配置人数・連勤・公休数・勤務可否・希望をすべて満たしています。</p></div>`;
+  if (DATA.solveInfo) h += `<p class="muted" style="font-size:12px">最終作成: ${esc(DATA.generatedAt)}　${esc(DATA.solveInfo)}</p>`;
+  $("issueList").innerHTML = h;
+})();
+
+renderGrid();
+renderStaff();
+renderEdits();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+"""HTML（固定テンプレート＋データ埋め込み）・Excel・CSV の出力と、LLM向けの短い要約。"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+
+from . import calendar as cal
+from .engine import Engine
+from .export import STAFF_COLUMNS, build_spec, code_color, output_stem, staff_row, write_csvs, write_xlsx
+from .model import (
+    BAND_LABELS,
+    DAYTYPE_LABELS,
+    JOB_LABELS,
+    KIND_LABELS,
+    NGDAY_LABELS,
+    SOLVER_KINDS,
+    STAFF_FIELD_LABELS,
+    View,
+    find_staff,
+)
+
+TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "template.html")
+
+
+def evaluate(state: dict) -> tuple[list[dict], list[str], Engine | None]:
+    if not state["staff"]:
+        return [], ["職員が登録されていません。"], None
+    eng = Engine(state, load_schedule=True)
+    issues = [dict(i) for i in eng.issues()] if state.get("schedule") else []
+    if not state.get("schedule"):
+        issues = [dict(level="hard", cat="conflict", msg=m) for m in eng.conflicts]
+    return issues, eng.warnings, eng
+
+
+def render_all(state: dict, out_dir: str, solve_info: str = "") -> dict:
+    os.makedirs(out_dir, exist_ok=True)
+    v = View(state)
+    issues, warnings, eng = evaluate(state)
+    stem = output_stem(state)
+    spec = build_spec(state)
+    paths = {}
+    paths["xlsx"] = write_xlsx(state, os.path.join(out_dir, stem + ".xlsx"), spec)
+    csvs = write_csvs(state, out_dir, stem)
+    paths["csv"] = csvs[0]
+    paths["staff_csv"] = csvs[1]
+    days = []
+    for d in v.days:
+        wd = cal.weekday_index(d)
+        typ = "sun" if (wd == 6 or d in v.holidays) else "sat" if wd == 5 else "wd"
+        days.append({"full": d, "day": int(d[8:10]), "label": cal.label(d, False), "wd": cal.WEEKDAY_JA[wd],
+                     "type": typ, "hol": d in v.holidays})
+    prior_labels = []
+    for k in range(7, 0, -1):
+        d = cal.add_days(v.days[0], -k)
+        prior_labels.append({"label": str(int(d[8:10])), "wd": cal.WEEKDAY_JA[cal.weekday_index(d)]})
+    solver_syms = [c["symbol"] for c in state["codes"] if c["enabled"] and c["kind"] in SOLVER_KINDS and c["kind"] != "off"]
+    data = {
+        "state": state,
+        "days": days,
+        "priorLabels": prior_labels,
+        "issues": issues,
+        "warnings": warnings,
+        "colors": {c["symbol"]: code_color(c) for c in state["codes"]},
+        "offSymbol": v.off_symbol,
+        "daysOffTarget": {s["name"]: v.staff_days_off(s) for s in state["staff"]},
+        "defaultDaysOff": v.default_days_off(),
+        "solverWorkSymbols": solver_syms,
+        "kindLabels": KIND_LABELS,
+        "fieldLabels": STAFF_FIELD_LABELS,
+        "staffColumns": STAFF_COLUMNS,
+        "staffRows": [staff_row(v, s) for s in state["staff"]],
+        "spec": spec,
+        "stem": stem,
+        "generatedAt": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "solveInfo": solve_info,
+    }
+    with open(TEMPLATE, encoding="utf-8") as fh:
+        template = fh.read()
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    html = template.replace("__KINMUHYO_DATA__", payload, 1)
+    paths["html"] = os.path.join(out_dir, stem + ".html")
+    with open(paths["html"], "w", encoding="utf-8") as fh:
+        fh.write(html)
+    cap = eng.capacity() if eng is not None and state["staffing"] else None
+    return {"paths": paths, "issues": issues, "warnings": warnings, "capacity": cap}
+
+
+def capacity_text(cap: dict | None) -> list[str]:
+    if not cap:
+        return []
+    lines = []
+    if cap["short"] > 0:
+        lines.append(
+            f"⚠ 人手が足りない見込み: 必要な勤務は延べ{cap['demand']}人日（日勤帯{cap['day']}・夜勤系{cap['night']}）、"
+            f"公休などを除いて勤務できるのは延べ{cap['supply']}人日 → 約{cap['short']}人日不足。")
+    elif cap.get("nurseShort", 0) > 0:
+        lines.append(
+            f"⚠ 看護師が足りない見込み: 看護師の最低人数を満たすには延べ{cap['nurseDemand']}人日必要ですが、"
+            f"看護師が勤務できるのは延べ{cap['nurseSupply']}人日 → 約{cap['nurseShort']}人日不足。")
+    if lines:
+        lines.append("  対策の例: 配置人数（看護師の最低人数・土日祝の人数）を減らす / 公休数を見直す / 応援・非常勤を追加する。"
+                     "公休は守り、足りない日が赤く表示されます。")
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# LLM向けの短い要約（チャットではこれを要約して伝える）
+# ---------------------------------------------------------------------------
+
+def issues_text(issues: list[dict], limit: int = 12) -> list[str]:
+    hard = [i for i in issues if i["level"] == "hard"]
+    soft = [i for i in issues if i["level"] == "soft"]
+    info = [i for i in issues if i["level"] == "info"]
+    lines = [f"ルール違反: {len(hard)}件 / 希望どおりでない等: {len(soft)}件" + (f" / 注意: {len(info)}件" if info else "")]
+    for title, group in (("[違反]", hard), ("[希望]", soft)):
+        for i in group[:limit]:
+            lines.append(f"{title} {i['msg']}")
+        if len(group) > limit:
+            lines.append(f"{title} …ほか{len(group) - limit}件（HTMLのチェック結果タブ参照）")
+    return lines
+
+
+def paths_text(paths: dict, out_dir: str) -> list[str]:
+    return [
+        "出力ファイル（チャットにはリンクだけ示す。中身を貼らない）:",
+        f"  HTML : {paths['html']}",
+        f"  Excel: {paths['xlsx']}",
+        f"  CSV  : {paths['csv']} / {paths['staff_csv']}",
+        f"  状態 : {os.path.join(out_dir, 'kinmuhyo_state.json')}",
+    ]
+
+
+def rule_text(r: dict) -> str:
+    days = DAYTYPE_LABELS.get(r.get("days"), r.get("days"))
+    target = BAND_LABELS.get(r.get("band"), "") if r.get("band") else f"「{r.get('code')}」"
+    mn, mx = r.get("min") or 0, r.get("max")
+    text = f"{days}{target} {mn}" + (f"〜{mx}人" if mx is not None and mx != mn else ("人" if mx is not None else "人以上"))
+    sub = []
+    for key, lab in (("nurseMin", "看"), ("careMin", "介"), ("leaderMin", "L")):
+        if r.get(key):
+            sub.append(f"{lab}{r[key]}")
+    if r.get("newcomerMax") is not None:
+        sub.append(f"新≤{r['newcomerMax']}")
+    return text + (f"({' '.join(sub)})" if sub else "")
+
+
+def staff_brief(v: View, st: dict) -> str:
+    parts = [JOB_LABELS[st["job"]] + ("・非常勤" if st["employment"] == "part" else "")]
+    role = [x for x, f in (("日L", st["dayLeader"]), ("夜L", st["nightLeader"]), ("新人", st["newcomer"])) if f]
+    if role:
+        parts.append("/".join(role))
+    parts.append("勤務:" + ("全部" if st["canDo"] is None else ("".join(st["canDo"]) or "なし")))
+    if st["ngDays"]:
+        parts.append("".join(NGDAY_LABELS[x] for x in st["ngDays"]) + "不可")
+    if st["offWeekdays"]:
+        parts.append("毎週" + "".join(cal.WEEKDAY_JA[cal.WEEKDAY_KEYS.index(x)] for x in st["offWeekdays"]) + "休")
+    if st["daysOff"] is not None:
+        parts.append(f"公休{st['daysOff']}")
+    for k, (lo, hi) in st["limits"].items():
+        parts.append(f"{k}{'' if lo is None else lo}〜{'' if hi is None else hi}回")
+    if st["maxConsecutive"] is not None:
+        parts.append(f"連勤≤{st['maxConsecutive']}")
+    if st["start"] or st["end"]:
+        parts.append(f"在籍{st['start'] or ''}〜{st['end'] or ''}")
+    if st["note"] and st["note"] != "前月実績から推定":
+        parts.append("メモ:" + st["note"][:30])
+    return " ".join(parts)
+
+
+def settings_text(state: dict, staff_name: str | None = None, only_unconfirmed: bool = False, full: bool = False) -> str:
+    v = View(state)
+    if staff_name:
+        st = find_staff(state, staff_name)
+        reqs = [r for r in state["requests"] if r["staff"] == st["name"]]
+        lines = [f"{st['name']}: {staff_brief(v, st)}",
+                 f"公休の目標: {v.staff_days_off(st)}日",
+                 "要確認: " + ("、".join(STAFF_FIELD_LABELS[x] for x in st["unconfirmed"]) or "なし"),
+                 "希望・予定: " + ("、".join(f"{cal.label(r['date'], False)}{r['code']}({r['level']})" for r in reqs) or "なし")]
+        if state.get("schedule"):
+            lines.append("勤務表: " + "".join(state["schedule"].get(st["name"], [])))
+        return "\n".join(lines)
+    w = state["ward"]
+    staff = state["staff"]
+    lines = [
+        f"病棟: {w['name']} / 期間 {state['period']['start']}〜{state['period']['end']} / "
+        f"{ {'two_shift': '2交代', 'three_shift': '3交代', 'mixed': '混合'}.get(w['shiftSystem'])} / 最大連勤{w['maxConsecutiveWorkDays']} / "
+        f"明け翌日{'休み' if w['nightAfterRest'] else '指定なし'} / 標準公休{v.default_days_off()}日"
+        + (f" / 祝日:{','.join(cal.label(d, False) for d in state['period']['holidays'])}" if state["period"]["holidays"] else ""),
+        "配置: " + "; ".join(rule_text(r) for r in state["staffing"]),
+    ]
+    if state["forbidden"]:
+        lines.append("禁止の並び: " + ", ".join(f"{a}→{b}" for a, b in state["forbidden"]))
+    if state["avoidPairs"]:
+        lines.append("組み合わせNG: " + ", ".join(f"{p['staff'][0]}×{p['staff'][1]}" for p in state["avoidPairs"]))
+    if w.get("unconfirmed"):
+        lines.append("病棟の要確認: " + ", ".join(w["unconfirmed"]))
+    enabled = [c["symbol"] for c in state["codes"] if c["enabled"]]
+    lines.append("使用中の記号: " + " ".join(enabled))
+    nurses = sum(1 for s in staff if s["job"] == "nurse")
+    night_syms = {c["symbol"] for c in state["codes"] if c["kind"] in ("night", "evening", "deep_night") and c["enabled"]}
+    night_ok = sum(1 for s in staff if set(v.can_do_symbols(s)) & night_syms)
+    lines.append(
+        f"職員 {len(staff)}人（看{nurses} 介{len(staff) - nurses}）夜勤可{night_ok} 夜L{sum(s['nightLeader'] for s in staff)} "
+        f"日L{sum(s['dayLeader'] for s in staff)} 新人{sum(s['newcomer'] for s in staff)} 非常勤{sum(s['employment'] == 'part' for s in staff)}"
+    )
+    unc = [s for s in staff if s["unconfirmed"]]
+    if unc:
+        by_field: dict[str, list[str]] = {}
+        for s in unc:
+            for f in s["unconfirmed"]:
+                by_field.setdefault(STAFF_FIELD_LABELS[f], []).append(s["name"])
+        lines.append(f"要確認 {len(unc)}人（項目別）:")
+        for f, names in by_field.items():
+            lines.append(f"  {f}: {len(names)}人" + ("" if len(names) > 8 and not full else " " + "、".join(names)))
+    if not only_unconfirmed:
+        lines.append("職員一覧:" if full else "標準と違う設定の職員:")
+        for s in staff:
+            custom = s["canDo"] is not None or s["ngDays"] or s["offWeekdays"] or s["daysOff"] is not None or s["limits"] \
+                or s["maxConsecutive"] is not None or s["start"] or s["end"] or s["dayLeader"] or s["nightLeader"] or s["newcomer"]
+            if full or custom:
+                lines.append(f"  {s['name']}: {staff_brief(v, s)}")
+    lines.append(f"希望・予定 {len(state['requests'])}件" + (" / 勤務表あり" if state.get("schedule") else " / 勤務表まだなし")
+                 + (" / ※設定変更後まだ作り直していない" if state.get("stale") else ""))
+    return "\n".join(lines)
+
+
+def changed_cells(before: dict | None, after: dict, days: list[str], locks: dict, limit: int = 15) -> list[str]:
+    if not before:
+        return []
+    out = []
+    for name, row in after.items():
+        old = before.get(name) or []
+        lk = set(locks.get(name, []))
+        for i, x in enumerate(row):
+            if i < len(old) and old[i] != x and i not in lk:
+                out.append(f"{name} {cal.label(days[i])} {old[i]}→{x}")
+    if len(out) > limit:
+        return out[:limit] + [f"…ほか{len(out) - limit}セル"]
+    return out
