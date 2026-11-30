@@ -77,6 +77,7 @@ class Engine:
         self._build_requests()
         self._build_prior()
         self._init_grid(load_schedule)
+        self._fix_req_off()
         self.base = None
         if base_schedule:
             self.base = []
@@ -195,7 +196,8 @@ class Engine:
                         if tag not in warned:
                             warned.add(tag)
                             self.warnings.append(
-                                ("日勤" if b == 0 else "夜勤") + "リーダー可の職員が未設定のため、リーダー人数の条件を一時的に外しています。"
+                                ("日勤" if b == 0 else "夜勤") + "リーダーができる人がまだ設定されていないため、"
+                                "リーダー人数の条件は今回使っていません（リーダー可の人を設定すると必ず守ります）。"
                             )
                         leader_min = 0
                     compiled.append(("band", b, _num(r.get("min")), _numn(r.get("max")), _num(r.get("nurseMin")),
@@ -327,6 +329,13 @@ class Engine:
                     if d < len(row) and row[d] in self.idx:
                         self.grid[s][d] = self.idx[row[d]]
         self._rebuild_roots()
+
+    def _fix_req_off(self):
+        """休みしか置けない日を公休数の下限にするとき、有休・産休などで固定された日は数えない。"""
+        for s, st in enumerate(self.staff):
+            forced_off = sum(1 for d in range(self.D) if self.allowed[s][d] == [self.OFF]
+                             and not (self.locked[s][d] and self.grid[s][d] != self.OFF))
+            self.req_off[s] = max(self.v.staff_days_off(st), forced_off)
 
     def _lock_chain(self, s, d, c):
         for k, f in enumerate(self.follow[c]):
@@ -479,14 +488,17 @@ class Engine:
                                             msg=f"{cal.label(self.days[d])} 「{self.sym[key]}」超過 {n}/上限{_fmt(mx)}人"))
         for a, b, scope in self.pairs:
             ca, cb = grid[a][d], grid[b][d]
-            if ca < 0 or cb < 0:
+            if ca < 0 or cb < 0 or count[ca] <= 0 or count[cb] <= 0:
                 continue
-            clash = ca == cb and (self.is_night[ca] if scope == "night" else self.work[ca] > 0)
-            if clash:
-                pen += W_PAIR
+            # 同じ時間帯（日勤帯・準夜帯・夜勤帯）に2人とも入っていたら NG。夜勤だけなら準夜帯・夜勤帯のみ
+            common = sorted(set(bands[ca]) & set(bands[cb]) & set((1, 2) if scope == "night" else (0, 1, 2)))
+            if common:
+                pen += W_PAIR * len(common)
                 if issues is not None:
+                    label = {0: "日勤帯", 1: "準夜帯", 2: "夜勤帯"}[common[0]]
                     issues.append(Issue(level="soft", cat="pair", day=self.days[d],
-                                        msg=f"{cal.label(self.days[d])} {self.staff[a]['name']}と{self.staff[b]['name']}が同じ「{self.sym[ca]}」"))
+                                        msg=f"{cal.label(self.days[d])} {self.staff[a]['name']}と{self.staff[b]['name']}が同じ{label}"
+                                            f"（{self.sym[ca]}・{self.sym[cb]}）"))
         return pen
 
     def staff_pen(self, s: int, issues: list | None = None) -> float:

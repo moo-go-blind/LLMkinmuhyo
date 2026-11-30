@@ -3,7 +3,7 @@
 # LLMkinmuhyo — AIに話しかけるだけで作る、看護師の勤務表
 
 **「来月の勤務表つくって。前月のExcel入れとくから、真似して！」**
-これだけで、病棟の勤務表のたたき台ができます。
+これだけで、病棟の勤務表ができます。**配置人数・公休・連勤・夜勤→明け→休みなどのルールは必ず守ります。** 守れない条件なら「作れません」と理由を言い、「これを変えれば作れる」案を計算して出します。
 Claude・ChatGPT・Google Antigravity など、普段使っているAIに追加する **AIスキル（SKILL.md）** です。追加料金や専用アプリは要りません。
 
 ![勤務表の画面](docs/images/schedule.png)
@@ -21,10 +21,11 @@ Claude・ChatGPT・Google Antigravity など、普段使っているAIに追加�
 |---|---|
 | **前月の表を真似して作る** | Excel・CSV・PDF・写真/スクショから、スタッフと勤務パターン（夜勤回数、土日に入らない人、固定休、リーダーの印など）を読み取ります。 |
 | **言葉で直せる** | 「青木さんの12日を休みに」「土日の日勤は7人でいい」「林さんと橋本さんは同じ夜勤にしない」。直した所は固定し、ほかは最小限だけ自動で調整します。 |
-| **ルール違反は確認してくれる** | 勤務できない曜日、夜勤明けの翌日などに反する変更は、理由を説明して確認します。「無理やりでいい」と言えば強制もできます。 |
+| **ルールは必ず守る** | 必須ルールを1つでも破る表は「作りました」と出しません。守れないときは作らずに、原因（例: 準夜リーダーが月13回足りない）と、計算で確かめた「これを変えれば作れる」案を出します。 |
+| **ルール違反は確認してくれる** | 勤務できない曜日、夜勤明けの翌日などに反する変更は、理由を説明して確認します。「無理やりでいい」と言えば強制もできます（その所は「注意」として残ります）。 |
 | **設定を一覧で見られる** | 全スタッフの条件を1つの表にまとめ、「要確認」の項目を色で知らせます。人数が多くても設定漏れに気づけます。 |
 | **Excel・CSVで手直し** | ダウンロードしたExcelを直してアップロードすれば、その変更を読み込みます。画面上でクリックして直すこともできます。 |
-| **人手不足を先に教える** | 「延べ529人日必要なのに470人日しかない」のように、成り立たない条件を数字で説明します。 |
+| **成り立たない理由を数字で** | 「延べ529人日必要なのに470人日しかない」「公休を11日にして平日日勤を11人にすれば作れる」のように説明します。 |
 
 ![設定一覧](docs/images/settings.png)
 
@@ -33,8 +34,14 @@ Claude・ChatGPT・Google Antigravity など、普段使っているAIに追加�
 ```
 あなた： 1月の勤務表つくって！このExcelに前月のシフトが入ってるから、勤務形態よみとって真似して
          （前月のExcelを添付）
-AI    ： 1月のたたき台を作りました（25人）。ルール違反0件。
-         確認したいこと：日勤リーダーができる人、新人さん、夜勤回数の目安
+AI    ： 今の条件では1月の勤務表は作れませんでした（計算で確認）。
+         1月は公休が12日（土日祝の数）になり、前月と同じ人数配置だと延べ59人日足りません。
+         作れる案（計算で確認済み）：公休を11日、日勤の看護師を平日11人・土日祝6人、夜勤を2〜3人にする
+         これでいいですか？ ほかに「応援を入れる」なども選べます。
+
+あなた： それでいいよ
+AI    ： 1月の勤務表を作りました（25人）。必須ルールはすべて満たしています。
+         前月から推定した設定で作っています。確認したいこと：日勤リーダーができる人、新人さん、夜勤回数の目安
          📎 勤務表.html / 勤務表.xlsx / 勤務表.csv
 
 あなた： リーダーは青木・石川・上田・江口・大野。橋本さんと林さんは新人。
@@ -67,7 +74,7 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 | Google Antigravity | ワークスペースの `.agents/skills/kinmuhyo/`、または `~/.gemini/config/skills/kinmuhyo/` |
 | Codex など SKILL.md 対応のAI | 各ツールのスキル用フォルダに `kinmuhyo/` を置く |
 
-AI側で **Pythonを実行できること**（コード実行機能）が必要です。追加のライブラリは要りません。
+AI側で **Pythonと scipy（数理最適化の部品）を実行できること**が必要です。Claude・ChatGPT のPython環境には scipy が入っています。自分のパソコン（Claude Code・Antigravity など）で使う場合は `pip install scipy` をしてください。
 
 > [!NOTE]
 > **Geminiアプリ（Web・Mac・スマホ）では使えません。** スキルの中でPythonを実行できないためです。
@@ -104,7 +111,8 @@ flowchart LR
   S --> R["数行の要約"] --> A
 ```
 
-- 勤務表を作るのは最適化プログラムです。配置人数、連勤、公休数、夜勤→明け→休み、希望（絶対／できれば／可能なら）、夜勤・土日の公平さを同時に考えます。
+- 勤務表を作るのは数理最適化（混合整数計画。scipy に入っている HiGHS）です。配置人数・連勤・公休数・夜勤→明け→休みなどの**必須ルールは「絶対に破れない条件」**として解くので、出てきた表は必ずルールを満たしています。そのうえで、希望（できれば／可能なら）や夜勤・土日の公平さをなるべく良くします。
+- 条件が成り立たないときは、表を作らずに「最低でもどのルールをどれだけ破ることになるか」を計算し、さらに「この条件を変えれば作れる」案を1つずつ試算して示します。
 - AIが読み書きするのは数行の要約と短い命令だけなので、25人×31日の表でもやり取りは小さく済みます。
 - 2交代・3交代・混合、早出・遅出、有休・研修・半休、途中入職・退職、前月末からの連勤の引き継ぎに対応しています。
 
@@ -117,7 +125,7 @@ A. このスキル自体は無料です。お使いのAIサービスの利用料
 A. 名前などの情報は、お使いのAIサービスに送られます。職場のルールと、AIサービスのデータの扱い（学習に使われない設定など）を確認してください。イニシャルや番号に置き換えても使えます。
 
 **Q. そのまま使える勤務表になりますか？**
-A. 作られるのは「たたき台」です。病棟ごとの細かい事情があるため、最終確認と調整は必ず人が行ってください。そのための手直しのしやすさを重視しています。
+A. 設定した必須ルール（配置人数・公休数・連勤・夜勤の流れ・勤務できない日など）はすべて満たした表だけを出します。ただし設定そのもの（特に前月の表から推定した値）が病棟の実情に合っているかは、必ず人が確認してください。「要確認」の項目を色で知らせます。
 
 **Q. 別の日に続きをしたい**
 A. 前回のHTMLかExcelをアップロードして「続きから」と伝えると、設定ごと引き継ぎます。
@@ -125,7 +133,8 @@ A. 前回のHTMLかExcelをアップロードして「続きから」と伝え�
 ## 開発者向け
 
 ```bash
-python3 -m unittest discover -s tests     # テスト（標準ライブラリのみ）
+pip install scipy                          # 勤務表の作成に必要
+python3 -m unittest discover -s tests     # テスト
 python3 build_zip.py                       # download/kinmuhyo.zip を作り直す（変更したら一緒にコミット）
 python3 kinmuhyo/scripts/kinmuhyo.py --help
 ```
@@ -147,4 +156,4 @@ kinmuhyo/
 
 ---
 
-*LLMkinmuhyo is an Agent Skill (SKILL.md) for Claude, ChatGPT, Antigravity and other agents that builds Japanese hospital-ward nurse shift schedules. The agent only translates requests into small JSON operations; a bundled stdlib-only Python optimizer builds and repairs the schedule, and a fixed template renders HTML/Excel/CSV.*
+*LLMkinmuhyo is an Agent Skill (SKILL.md) for Claude, ChatGPT, Antigravity and other agents that builds Japanese hospital-ward nurse shift schedules. The agent only translates requests into small JSON operations; a bundled Python MILP model (scipy/HiGHS) builds and repairs the schedule — it only outputs schedules that satisfy every hard rule, and otherwise explains why and which single change would make it feasible — and a fixed template renders HTML/Excel/CSV.*

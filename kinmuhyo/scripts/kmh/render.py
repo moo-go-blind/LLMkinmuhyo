@@ -109,11 +109,51 @@ def capacity_text(cap: dict | None) -> list[str]:
 # LLM向けの短い要約（チャットではこれを要約して伝える）
 # ---------------------------------------------------------------------------
 
+def failure_record(res: dict, hints: list[str]) -> dict:
+    """作れなかったときの理由（状態ファイルに残し、HTMLにも表示する）。"""
+    return {
+        "at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "status": res["status"],
+        "note": res.get("note") or "",
+        "hints": hints,
+        "problems": [{"title": k, "items": v} for k, v in (res.get("problems") or {}).items()],
+    }
+
+
+def failure_text(fail: dict, limit: int = 8) -> list[str]:
+    lines = ["❌ 勤務表を作れませんでした。" + fail["note"]]
+    if fail["hints"]:
+        lines.append("原因の目安:")
+        lines += [f"  - {h}" for h in fail["hints"]]
+    if fail["problems"]:
+        lines.append("いちばん近い案でも破ってしまうルール:")
+        for g in fail["problems"]:
+            items = g["items"]
+            more = f" …ほか{len(items) - limit}件" if len(items) > limit else ""
+            lines.append(f"  [{g['title']} {len(items)}か所] " + "、".join(items[:limit]) + more)
+    if fail.get("suggestions"):
+        if fail["suggestions"][0]["label"].startswith("次をまとめて"):
+            lines.append("試算: 1つ変えるだけでは作れません。次をまとめて変えれば作れます（計算で確認済み。操作JSONつき）:")
+        else:
+            lines.append("試算: 次のどれか1つを変えれば作れます（計算で確認済み。操作JSONつき）:")
+        for sg in fail["suggestions"]:
+            lines.append(f"  ・{sg['label']}  → edit '{json.dumps(sg['ops'], ensure_ascii=False)}'")
+    elif fail["status"] == "infeasible":
+        lines.append("試算: 条件を1つ変えるだけで作れる案は見つかりませんでした（複数の条件を見直す必要があります）。")
+    lines.append("→ ルール違反のある勤務表は出力していません。どの条件を変えるか（人を増やす・回数や人数の条件を変える等）を"
+                 "ユーザーに選んでもらってください。HTMLの「チェック結果」にも理由を表示しています。")
+    return lines
+
+
 def issues_text(issues: list[dict], limit: int = 12) -> list[str]:
     hard = [i for i in issues if i["level"] == "hard"]
     soft = [i for i in issues if i["level"] == "soft"]
     info = [i for i in issues if i["level"] == "info"]
-    lines = [f"ルール違反: {len(hard)}件 / 希望どおりでない等: {len(soft)}件" + (f" / 注意: {len(info)}件" if info else "")]
+    lines = []
+    if hard:
+        lines.append(f"⚠ この勤務表はルール違反が{len(hard)}件あるため未完成です（手で変えた・強制した・設定を変えた等）。"
+                     "完成した表として渡さず、違反の内容を伝えてください。")
+    lines.append(f"ルール違反: {len(hard)}件 / 希望どおりでない等: {len(soft)}件" + (f" / 注意: {len(info)}件" if info else ""))
     for title, group in (("[違反]", hard), ("[希望]", soft)):
         for i in group[:limit]:
             lines.append(f"{title} {i['msg']}")

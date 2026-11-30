@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 from collections import Counter
 
@@ -425,9 +426,40 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
     prior = {}
     max_runs = []
     after_post_rest = [0, 0]
+    staff_notes: list[str] = []
+    leave_requests: list[dict] = []
     for name, job_raw, cells in raw_rows:
         kinds = [k for k, _, _ in cells]
         syms = [sym_of.get(k, "") if k else "" for k in kinds]
+        # 月の途中から・途中までしか記号がない人（途中入職・退職・異動）は、その範囲だけで推定する
+        lead = next((i for i, (_, _, t) in enumerate(cells) if t), len(cells))
+        trail = next((i for i, (_, _, t) in enumerate(reversed(cells)) if t), len(cells))
+        a0 = lead if lead >= 5 else 0
+        a1 = len(cells) - (trail if trail >= 5 else 0)
+        if a1 <= a0:
+            a0, a1 = 0, len(cells)
+        if a0:
+            staff_notes.append(f"{name}: {cal.label(dates[0], False)}〜{cal.label(dates[a0 - 1], False)}が空欄 → 途中から勤務した人として推定"
+                               "（今月は全日勤務する前提。違えば start で入職日を指定）")
+        if a1 < len(cells):
+            staff_notes.append(f"{name}: {cal.label(dates[a1], False)}以降が空欄 → 退職・異動かもしれません"
+                               "（今月も勤務する前提にしています。違えば end か staff_remove）")
+        act = list(range(a0, a1))
+        act_ratio = len(act) / max(1, len(dates))
+        # 1か月ずっと休暇（産休・育休・病休など）の人は、今月も同じ休暇が続くと仮定する
+        leave_kinds = {k for k in kinds if k}
+        if leave_kinds and leave_kinds <= {"other_leave", "paid_leave"} and sum(1 for k in kinds if k) >= 0.8 * len(kinds):
+            top = Counter(t for _, _, t in cells if t).most_common(1)[0][0]
+            sym = top if top in v.codes else sym_of.get(kinds[0], top)
+            for day in v.days:
+                leave_requests.append({"staff": name, "date": day, "code": sym, "level": "fixed"})
+            staff_notes.append(f"{name}: 前月はずっと「{top}」→ 今月も全日「{sym}」（確定予定）にしました。復帰する場合は request の remove で消してください")
+            staff_list.append(normalize_staff({
+                "name": name, "job": "nurse" if not any(w in job_raw for w in JOB_WORDS["care"]) else "care",
+                "employment": "part", "canDo": [], "daysOff": 0, "limits": {},
+                "unconfirmed": ["canDo", "daysOff", "employment"], "note": f"前月はずっと「{top}」",
+            }))
+            continue
         job = "nurse"
         if any(w in job_raw for w in JOB_WORDS["care"]) or any(w in name for w in ("(介)", "（介）")):
             job = "care"
@@ -455,19 +487,23 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
                 off_weekdays.append(cal.WEEKDAY_KEYS[wd])
         if off_weekdays:
             unconfirmed.append("offWeekdays")
-        offs = sum(1 for k in kinds if k == "off")
+        offs = sum(1 for i in act if kinds[i] == "off")
+        expected_off = round(sum(1 for i in act if holiday_type[i]))
         days_off = None
-        if abs(offs - prev_default_off) >= 2 and len(dates) >= 28:
-            days_off = max(0, next_default_off + offs - prev_default_off)
+        if abs(offs - expected_off) >= 2 and len(dates) >= 28 and act_ratio >= 0.8:
+            days_off = max(0, next_default_off + offs - expected_off)
             unconfirmed.append("daysOff")
         limits = {}
+        scale = len(v.days) / max(1, len(act))  # 前月と今月の日数の違い（途中入職なら勤務した期間）で回数を換算
         for k in NIGHT_KINDS:
-            n = sum(1 for x in kinds if x == k)
+            n = sum(1 for i in act if kinds[i] == k)
             if n and k in sym_of:
-                limits[sym_of[k]] = [max(0, n - 1), n + 1]
+                m = n * scale
+                limits[sym_of[k]] = [max(0, math.floor(m) - 1), math.ceil(m) + 1]
         if limits:
             unconfirmed.append("limits")
-        employment = "part" if ng_days or (len(worked) < 0.6 * max(1, len(dates) - prev_default_off)) else "full"
+        worked_act = [i for i in worked if a0 <= i < a1]
+        employment = "part" if ng_days or (len(worked_act) < 0.6 * max(1, len(act) - expected_off)) else "full"
         if employment == "part":
             unconfirmed.append("employment")
         run = best = 0
@@ -495,6 +531,9 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
         if tail and dates[tail[-1]] == cal.add_days(start, -1):
             prior[name] = [syms[i] for i in tail]
 
+    if leave_requests:
+        names_leave = {r["staff"] for r in leave_requests}
+        state["requests"] = [r for r in state.get("requests", []) if r["staff"] not in names_leave] + leave_requests
     if replace_staff:
         state["staff"] = staff_list
     else:
@@ -533,6 +572,8 @@ def import_previous(state: dict, path: str, sheet=None, header_row=None, name_co
         lines.append("隣の列からのはみ出しを補正: " + "、".join(overflow_fixed[:6]) + ("…" if len(overflow_fixed) > 6 else ""))
     if lay.get("skipped"):
         lines.append("⚠ 記号が少ないため読み飛ばした行: " + "、".join(lay["skipped"][:10]) + "（職員なら列のずれを確認）")
+    for note in staff_notes:
+        lines.append("⚠ " + note)
     lines += _cross_check(grid, lay, raw_rows)
     lines += _sequence_check(raw_rows, lay["dates"])
     if transcribed:
@@ -682,6 +723,27 @@ def _infer_staffing(state, raw_rows, dates, holiday_type, sym_of):
         for sym, lst in code_counts.items():
             lst[i] = per_code.get(sym, 0)
 
+    # リーダー印のある勤務が帯ごとに毎日あったか（印がまったくなければ「不明」→ 条件は残し、リーダー設定後に効く）
+    lead_days = {"day": 0, "evening": 0, "night": 0}
+    lead_any = {"day": False, "evening": False, "night": False}
+    for i, _ in enumerate(dates):
+        have = set()
+        for name, job_raw, cells in raw_rows:
+            kind, leader, _t = cells[i]
+            if not kind or not leader:
+                continue
+            code = v.codes.get(sym_of.get(kind))
+            for b in (code or {}).get("bands", []):
+                have.add(b)
+                lead_any[b] = True
+        for b in have:
+            lead_days[b] += 1
+
+    def leader_min(band):
+        if not lead_any[band]:
+            return 1
+        return 1 if lead_days[band] >= len(dates) else 0
+
     def stat(values, mode=False):
         if not values:
             return 0
@@ -699,7 +761,7 @@ def _infer_staffing(state, raw_rows, dates, holiday_type, sym_of):
         cmin = stat([care_day[i] for i in idx])
         if dmin:
             rules.append({"days": dtype, "band": "day", "min": dmin, "max": None, "nurseMin": max(0, dmin - cmin),
-                          "careMin": cmin, "leaderMin": 1, "newcomerMax": None})
+                          "careMin": cmin, "leaderMin": leader_min("day"), "newcomerMax": None})
         for sym, lst in code_counts.items():
             code = v.codes.get(sym)
             if code and code["kind"] in ("early", "late", "long_day"):
@@ -713,8 +775,11 @@ def _infer_staffing(state, raw_rows, dates, holiday_type, sym_of):
         m = stat(vals, mode=True)
         if band == "evening" and "evening" not in sym_of and "night" in sym_of:
             continue  # 2交代のみなら夜勤帯の条件だけで足りる
+        lm = leader_min(band)
+        if band == "evening" and lead_any["night"] and not lead_any["evening"]:
+            lm = leader_min("night")  # 2交代の夜勤（準夜帯・夜勤帯の両方）
         rules.append({"days": "all", "band": band, "min": m, "max": m, "nurseMin": m, "careMin": 0,
-                      "leaderMin": 1, "newcomerMax": None})
+                      "leaderMin": lm, "newcomerMax": None})
     if rules:
         state["staffing"] = rules
 
