@@ -52,8 +52,18 @@ AI    ： 強制で入れました（赤い▲で表示）。そのぶん18日�
 
 ## 入れ方
 
-1. [**kinmuhyo.zip をダウンロード**](download/kinmuhyo.zip)（開いた画面の右上「⬇（Download raw file）」ボタン）
-   - **Geminiアプリ**は [**kinmuhyo_gemini.zip**](download/kinmuhyo_gemini.zip) のほうを使ってください（SKILL.md がzipのいちばん上にある版。普通の版だと「SKILL.md が含まれていません」と出ます）
+> [!IMPORTANT]
+> **Geminiアプリに入れる方は [kinmuhyo_gemini.zip](download/kinmuhyo_gemini.zip) を使ってください。**
+> 普通の kinmuhyo.zip を入れると「SKILL.md が含まれていません」と出て追加できません。
+
+1. 使うAIに合わせてzipをダウンロード（開いた画面の右上「⬇（Download raw file）」ボタン）
+
+   | 使うAI | ダウンロードするzip |
+   |---|---|
+   | Claude・ChatGPT・そのほか | [**kinmuhyo.zip**](download/kinmuhyo.zip) |
+   | **Geminiアプリ** | [**kinmuhyo_gemini.zip**](download/kinmuhyo_gemini.zip) |
+
+   緑の「Code → Download ZIP」は使わないでください（中身が深いフォルダに入っていて、どのAIでも読めません）。
 2. 使っているAIに追加する
 
 | AI | 追加のしかた |
