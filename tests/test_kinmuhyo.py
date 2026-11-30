@@ -464,5 +464,22 @@ class CapStaffingTest(unittest.TestCase):
         self.assertLessEqual(cap["nurseDemand"], cap["nurseSupply"])
 
 
+class ViewTest(unittest.TestCase):
+    def test_view_and_html_only_guide(self):
+        from kmh.render import paths_text, view_text
+
+        st = sample_state()
+        st["schedule"], _, _ = engine.solve(st, seconds=2)
+        text = view_text(st, ["看護師01"], ["2027-01-15"])
+        self.assertIn("看護師01（看護師・日L・夜L） 2027-01", text)
+        self.assertIn("回数:", text)
+        self.assertIn("1/15(金):", text)
+        paths = {"html": "/x/kinmuhyo_2027-01.html", "xlsx": "/x/a.xlsx", "csv": "/x/a.csv", "staff_csv": "/x/b.csv"}
+        lines = "\n".join(paths_text(paths, "/x"))
+        self.assertIn("kinmuhyo_2027-01.html をダウンロードして、ブラウザで開いて", lines)
+        self.assertIn("頼まれたときだけ渡すファイル", lines)
+        self.assertIn("ブラウザで勤務表", "\n".join(paths_text(paths, "/x", opened=True)))
+
+
 if __name__ == "__main__":
     unittest.main()

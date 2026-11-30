@@ -8,11 +8,13 @@
   python3 kinmuhyo.py show [--staff 名前] [--unconfirmed] [--full]
   python3 kinmuhyo.py generate [--seconds 40] [--keep]
   python3 kinmuhyo.py edit '[{"op":"cell","staff":"青木","date":"12","code":"休"}]' [--regen]
+  python3 kinmuhyo.py view --staff 青木 / --date 15
   python3 kinmuhyo.py check
   python3 kinmuhyo.py restore 手で直した.xlsx|.csv|.html
   python3 kinmuhyo.py render
 
 すべてのコマンドは --out DIR で保存先を指定できる（既定: /mnt/user-data/outputs → /mnt/data → ./kinmuhyo_output）。
+自分のパソコンで動くAIでは --open を付けると、作ったHTMLをブラウザで開く。
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from kmh.render import (  # noqa: E402
     paths_text,
     render_all,
     settings_text,
+    view_text,
 )
 
 
@@ -55,6 +58,22 @@ def _parse_map(items) -> dict:
     return mapping
 
 
+OPEN_BROWSER = False
+
+
+def _open_in_browser(path: str) -> bool:
+    """自分のパソコンで動いているとき、作ったHTMLをそのままブラウザで開く。"""
+    import webbrowser
+
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False  # 画面のないサーバー（クラウドのAI環境など）。文字ブラウザが起動して止まるのを防ぐ
+    try:
+        uri = "file:///" + os.path.abspath(path).replace("\\", "/").lstrip("/")
+        return bool(webbrowser.open(uri))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _finish(state, out_dir, head: list[str], solve_info: str = "", show_issues: bool = True):
     model.save(state, out_dir)
     result = render_all(state, out_dir, solve_info)
@@ -70,7 +89,8 @@ def _finish(state, out_dir, head: list[str], solve_info: str = "", show_issues: 
         lines.append(f"要確認の設定が残っている職員: {unc}人（`show --unconfirmed` で一覧）")
     if state.get("stale"):
         lines.append("※ 設定が変わったので、勤務表に反映するには `generate --keep` を実行してください。")
-    lines += paths_text(result["paths"], out_dir)
+    opened = _open_in_browser(result["paths"]["html"]) if OPEN_BROWSER else None
+    lines += paths_text(result["paths"], out_dir, opened)
     print("\n".join(lines))
 
 
@@ -254,6 +274,20 @@ def cmd_edit(args):
     return 0
 
 
+def cmd_view(args):
+    from kmh.ops import OpError, resolve_dates
+
+    state = model.load(_out(args))
+    staff = [x.strip() for x in (args.staff or "").replace("、", ",").split(",") if x.strip()]
+    try:
+        dates = resolve_dates(model.View(state), args.date) if args.date else []
+        print(view_text(state, staff, dates))
+    except (OpError, ValueError) as exc:
+        print(str(exc))
+        return 1
+    return 0
+
+
 def cmd_check(args):
     out = _out(args)
     state = model.load(out)
@@ -282,6 +316,8 @@ def cmd_restore(args):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="kinmuhyo", description="看護師勤務表スキル")
     p.add_argument("--out", help="保存先フォルダ")
+    p.add_argument("--open", action="store_true",
+                   help="作ったHTMLをブラウザで開く（自分のパソコンで動くAI用。Claude Code・Antigravity・Codex など）")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def import_opts(sp):
@@ -348,6 +384,11 @@ def main(argv=None):
     sp.add_argument("--seed", type=int, default=1)
     sp.set_defaults(func=cmd_edit)
 
+    sp = sub.add_parser("view", help="チャットで答える用の短い表示（職員の1か月 / ある日の勤務者）")
+    sp.add_argument("--staff", help="職員名（カンマ区切りで複数）")
+    sp.add_argument("--date", help="日付（12 / 12-15 / 毎週水 など）")
+    sp.set_defaults(func=cmd_view)
+
     sp = sub.add_parser("check", help="ルール違反・希望の達成状況を確認")
     sp.set_defaults(func=cmd_check)
 
@@ -359,6 +400,8 @@ def main(argv=None):
     sp.set_defaults(func=cmd_restore)
 
     args = p.parse_args(argv)
+    global OPEN_BROWSER
+    OPEN_BROWSER = bool(args.open or os.environ.get("KINMUHYO_OPEN") == "1")
     try:
         return args.func(args) or 0
     except SolverUnavailable as exc:

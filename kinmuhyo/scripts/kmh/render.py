@@ -178,14 +178,97 @@ def issues_text(issues: list[dict], limit: int = 12) -> list[str]:
     return lines
 
 
-def paths_text(paths: dict, out_dir: str) -> list[str]:
-    return [
-        "出力ファイル（チャットにはリンクだけ示す。中身を貼らない）:",
+def paths_text(paths: dict, out_dir: str, opened: bool | None = None) -> list[str]:
+    name = os.path.basename(paths["html"])
+    if opened:
+        guide = f"ブラウザで勤務表（{name}）を開きました。"
+    elif opened is False:
+        guide = f"{os.path.abspath(paths['html'])} をブラウザで開いて確認してください。"
+    else:
+        guide = f"{name} をダウンロードして、ブラウザで開いて確認してください（スマホでも開けます）。"
+    lines = [
+        "渡すファイル（HTMLだけを添付する。中身はチャットに貼らない）:",
         f"  HTML : {paths['html']}",
+        f"ユーザーへの案内（そのまま一言添える）: 「{guide}」",
+    ]
+    if opened is False:
+        lines.append("  ※ --open で開こうとしましたが、この環境ではブラウザを開けませんでした。")
+    lines += [
+        "頼まれたときだけ渡すファイル:",
         f"  Excel: {paths['xlsx']}",
         f"  CSV  : {paths['csv']} / {paths['staff_csv']}",
-        f"  状態 : {os.path.join(out_dir, 'kinmuhyo_state.json')}",
+        f"状態（渡さない）: {os.path.join(out_dir, 'kinmuhyo_state.json')}",
     ]
+    return lines
+
+
+def view_text(state: dict, staff_names: list[str] | None = None, dates: list[str] | None = None) -> str:
+    """チャットで答えるための短い表示（職員1人の1か月 / ある日に誰が何の勤務か）。"""
+    if not state.get("schedule"):
+        return "まだ勤務表がありません。先に generate してください。"
+    v = View(state)
+    sched = state["schedule"]
+    days = v.days
+    idx = {d: i for i, d in enumerate(days)}
+    issues, _, _ = evaluate(state)
+    lines = []
+    for name in staff_names or []:
+        st = find_staff(state, name)
+        row = sched.get(st["name"]) or []
+        tags = []
+        if st["dayLeader"]:
+            tags.append("日L")
+        if st["nightLeader"]:
+            tags.append("夜L")
+        if st["newcomer"]:
+            tags.append("新人")
+        lines.append(f"{st['name']}（{JOB_LABELS.get(st['job'], st['job'])}{'・' + '・'.join(tags) if tags else ''}）"
+                     f" {days[0][:7]}")
+        week = []
+        for i, d in enumerate(days):
+            week.append(f"{int(d[8:10])}{cal.WEEKDAY_JA[cal.weekday_index(d)]}{row[i] if i < len(row) else ''}")
+            if cal.weekday_index(d) == 6 or i == len(days) - 1:
+                lines.append("  " + " ".join(week))
+                week = []
+        counts: dict[str, int] = {}
+        for x in row:
+            if x:
+                counts[x] = counts.get(x, 0) + 1
+        order = [c["symbol"] for c in state["codes"]]
+        lines.append("  回数: " + " ".join(f"{k}{counts[k]}" for k in sorted(counts, key=lambda k: order.index(k) if k in order else 99)))
+        mine = [i for i in issues if i.get("staff") == st["name"] and i["level"] != "info"]
+        for i in mine[:6]:
+            lines.append(f"  {'⚠' if i['level'] == 'hard' else '△'} {i['msg']}")
+    order = [c["symbol"] for c in state["codes"]]
+    for d in dates or []:
+        if d not in idx:
+            continue
+        i = idx[d]
+        groups: dict[str, list[str]] = {}
+        for st in state["staff"]:
+            row = sched.get(st["name"]) or []
+            x = row[i] if i < len(row) else ""
+            if not x:
+                continue
+            code = v.codes.get(x) or {}
+            mark = ""
+            bands = code.get("bands") or []
+            if (st["dayLeader"] and "day" in bands) or (st["nightLeader"] and ("night" in bands or "evening" in bands)):
+                mark += "L"
+            if st["newcomer"]:
+                mark += "新"
+            if st["job"] == "care":
+                mark += "介"
+            groups.setdefault(x, []).append(st["name"].split(" ")[0] + (f"({mark})" if mark else ""))
+        lines.append(f"{cal.label(d)}:")
+        for x in sorted(groups, key=lambda k: order.index(k) if k in order else 99):
+            lines.append(f"  {x} {len(groups[x])}人: " + "、".join(groups[x]))
+        day_issues = [j for j in issues if j.get("day") == d and j["level"] != "info" and not j.get("staff")]
+        for j in day_issues[:4]:
+            lines.append(f"  {'⚠' if j['level'] == 'hard' else '△'} {j['msg']}")
+    if lines:
+        lines.append("（L=リーダー可、新=新人、介=介護職。⚠=ルール違反、△=要確認・希望どおりでない）")
+    return "\n".join(lines) if lines else "表示する職員・日付がありません。"
 
 
 def rule_text(r: dict) -> str:
