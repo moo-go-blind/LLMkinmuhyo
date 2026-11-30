@@ -89,6 +89,12 @@ claude.ai・ChatGPT などでは、届いたHTMLをダウンロードしてブ�
 
 ## 入れ方
 
+### かんたんな方法（Claude・ChatGPT・Muse）
+
+使っているAIに、このページのURL（https://github.com/moo-go-blind/LLMkinmuhyo）を渡して「このスキルを使えるようにして」と頼むだけでも大丈夫です。AIが、ダウンロードから追加までを進めてくれます。
+
+### 自分で追加する方法
+
 1. [**kinmuhyo.zip をダウンロード**](download/kinmuhyo.zip)（開いた画面の右上「⬇（Download raw file）」ボタン）
 
    緑の「Code → Download ZIP」は使わないでください（中身が深いフォルダに入っていて、AIが読めません）。
