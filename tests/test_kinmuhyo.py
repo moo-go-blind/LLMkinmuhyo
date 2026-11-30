@@ -1,4 +1,4 @@
-"""kinmuhyo スキルのテスト（架空データのみ・標準ライブラリのみ）。
+"""kinmuhyo スキルのテスト（架空データのみ。勤務表の作成部分は scipy が必要）。
 
   python3 -m unittest discover -s skills/tests
 """
@@ -15,7 +15,7 @@ SCRIPTS = os.path.join(ROOT, "kinmuhyo", "scripts")
 sys.path.insert(0, SCRIPTS)
 
 from kmh import calendar as cal  # noqa: E402
-from kmh import engine, model  # noqa: E402
+from kmh import engine, exact, model  # noqa: E402
 from kmh.export import build_spec, read_back  # noqa: E402
 from kmh.importer import detect, import_previous  # noqa: E402
 from kmh.ops import OpError, apply_ops, resolve_dates  # noqa: E402
@@ -310,6 +310,135 @@ class CliTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertIn("不明な操作", r.stdout)
             self.assertTrue(os.path.exists(os.path.join(tmp, "kinmuhyo_2027-02.html")))
+
+
+class StrictTest(unittest.TestCase):
+    """ルールを必ず守る作成（scipy）。違反のある表は出さず、作れないときは理由と試算を返す。"""
+
+    def test_feasible_has_no_violations(self):
+        st = sample_state()
+        st["requests"] = [{"staff": "看護師03", "date": "2027-01-05", "code": "有", "level": "fixed"},
+                          {"staff": "看護師05", "date": "2027-01-07", "code": "!夜", "level": "absolute"}]
+        st["prior"] = {"看護師01": ["日", "日", "休", "休", "日", "日", "夜"]}
+        st["avoidPairs"] = [{"staff": ["看護師01", "看護師02"], "scope": "all"}]
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "ok", res.get("note"))
+        eng = res["engine"]
+        hard = [i["msg"] for i in eng.issues() if i["level"] == "hard"]
+        self.assertEqual(hard, [])
+        sched = res["schedule"]
+        self.assertEqual(sched["看護師03"][4], "有")
+        self.assertNotEqual(sched["看護師05"][6], "夜")
+        self.assertEqual(sched["看護師01"][:2], ["明", "休"])  # 前月末の夜勤の続き
+        # 組み合わせNG（全勤務）: 同じ時間帯に2人とも入らない
+        for d in range(eng.D):
+            a, b = eng.grid[0][d], eng.grid[1][d]
+            if eng.count[a] > 0 and eng.count[b] > 0:
+                self.assertFalse(set(eng.bands[a]) & set(eng.bands[b]), f"{d + 1}日 {eng.sym[a]} {eng.sym[b]}")
+
+    def test_infeasible_returns_reasons_and_suggestion(self):
+        st = sample_state(nurses=14, care=2)
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "infeasible")
+        self.assertNotIn("schedule", res)
+        self.assertTrue(res["problems"])
+        found = exact.suggest(st, False, res["near"], budget=60)
+        self.assertTrue(found)
+        fixed, _, _ = apply_ops(st, found[0]["ops"])
+        self.assertTrue(exact.feasible(fixed, False, 30))
+
+    def test_bottleneck_leaders(self):
+        st = sample_state()
+        for s in st["staff"]:
+            s["nightLeader"] = s["name"] in ("看護師01", "看護師02")
+            if s["nightLeader"]:
+                s["limits"] = {"夜": [0, 5]}
+        eng = engine.Engine(st, load_schedule=False)
+        hints = exact.bottlenecks(eng)
+        self.assertTrue(any("リーダー" in h and "足りません" in h for h in hints), hints)
+        self.assertEqual(exact.solve_strict(st, seconds=60)["status"], "infeasible")
+
+
+class StrictCliTest(unittest.TestCase):
+    def test_failure_keeps_state_and_regen_rolls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = [sys.executable, os.path.join(SCRIPTS, "kinmuhyo.py"), "--out", tmp]
+            run = lambda *a: subprocess.run(cli + list(a), capture_output=True, text=True)  # noqa: E731
+            self.assertEqual(run("init", "--month", "2027-02").returncode, 0)
+            ops = [{"op": "staff_add", "name": f"N{i:02d}"} for i in range(1, 9)]
+            ops.append({"op": "staffing", "days": "平日", "band": "日勤", "set": {"min": 6, "nurseMin": 6, "careMin": 0}})
+            self.assertEqual(run("edit", json.dumps(ops, ensure_ascii=False)).returncode, 0)
+            r = run("generate", "--seconds", "20")
+            self.assertEqual(r.returncode, 3, r.stdout)
+            self.assertIn("作れませんでした", r.stdout)
+            st = model.load(tmp)
+            self.assertIsNone(st["schedule"])
+            self.assertEqual(st["lastFailure"]["status"], "infeasible")
+            with open(os.path.join(tmp, "kinmuhyo_2027-02.html"), encoding="utf-8") as fh:
+                self.assertIn("lastFailure", fh.read())
+            # 成立する条件に直すと作れる
+            ops = [{"op": "staffing", "days": "平日", "band": "日勤", "set": {"min": 2, "nurseMin": 2}},
+                   {"op": "staffing", "days": "土日祝", "band": "日勤", "set": {"min": 1, "nurseMin": 1}},
+                   {"op": "staffing", "days": "毎日", "band": "夜勤", "set": {"min": 1, "max": 1, "nurseMin": 1}}]
+            self.assertEqual(run("edit", json.dumps(ops, ensure_ascii=False)).returncode, 0)
+            r = run("generate", "--seconds", "30")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("ルール違反: 0件", r.stdout)
+            st = model.load(tmp)
+            self.assertNotIn("lastFailure", st)
+            # 成立しない変更 + --regen は反映しない
+            r = run("edit", '[{"op":"staffing","days":"毎日","band":"夜勤","set":{"min":5,"max":5,"nurseMin":5}}]',
+                    "--regen", "--seconds", "20")
+            self.assertEqual(r.returncode, 3, r.stdout)
+            self.assertIn("変更は反映していません", r.stdout)
+            self.assertEqual(model.load(tmp)["staffing"], st["staffing"])
+
+
+class WeirdImportTest(unittest.TestCase):
+    def test_weird_excel_inference(self):
+        path = os.path.join(ROOT, "examples", "weird", "weird_prev_2027-01.xlsx")
+        st = model.new_state(month="2027-02", shift_system="mixed")
+        text = import_previous(st, path, mapping={"希": "off", "当": "other_leave", "日/研": "training",
+                                                  "研修(外部)": "training"})
+        self.assertIn("小田切 桃: 前月はずっと「産」", text)
+        self.assertIn("森本 由香: 1/1〜1/15が空欄", text)
+        self.assertIn("坂東 舞子: 1/21以降が空欄", text)
+        leave = [r for r in st["requests"] if r["staff"] == "小田切 桃"]
+        self.assertEqual(len(leave), 28)
+        mori = model.find_staff(st, "森本")
+        self.assertIsNone(mori["daysOff"])  # 途中入職の空欄を公休と数えない
+        evening = next(r for r in st["staffing"] if r.get("band") == "evening")
+        self.assertEqual(evening["leaderMin"], 0)  # 前月は準夜リーダーがいない日があった
+        self.assertEqual(exact.solve_strict(st, seconds=60)["status"], "ok")
+
+
+class EstimateTest(unittest.TestCase):
+    """前月から推定しただけ（要確認）の設定は、合わなくても表を作り [要確認] で示す。"""
+
+    def test_estimated_staffing_bends_but_confirmed_rules_hold(self):
+        st = sample_state(nurses=14, care=2)
+        st["ward"]["unconfirmed"] = ["staffing"]
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "ok_estimated", res.get("note"))
+        issues = res["engine"].issues()
+        self.assertEqual([i for i in issues if i["level"] == "hard"], [])
+        est = [i for i in issues if i["level"] == "estimate"]
+        self.assertTrue(est)
+        self.assertTrue(all(i["cat"] == "staffing" for i in est))
+        # 夜勤帯の不足は1日に集中させない（0人の夜を作らない）
+        self.assertFalse(any("夜勤帯の人数不足 0/" in i["msg"] for i in est), [i["msg"] for i in est])
+
+    def test_confirmed_staffing_still_fails(self):
+        st = sample_state(nurses=14, care=2)
+        st["ward"]["unconfirmed"] = []
+        self.assertEqual(exact.solve_strict(st, seconds=60)["status"], "infeasible")
+
+    def test_bundled_sample_works_as_is(self):
+        path = os.path.join(ROOT, "examples", "sample_prev_2026-12.xlsx")
+        st = model.new_state(month="2027-01")
+        import_previous(st, path)
+        res = exact.solve_strict(st, seconds=60)
+        self.assertEqual(res["status"], "ok", res.get("note"))
 
 
 if __name__ == "__main__":

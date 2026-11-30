@@ -41,6 +41,9 @@ button.btn:disabled{opacity:.45;cursor:default}
 .seg button{border:0;background:#fff;padding:6px 10px;font:inherit;cursor:pointer}
 .seg button.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
 .notice{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px}
+.notice.danger{background:var(--danger-soft);color:var(--danger);font-size:14px;padding:12px 14px}
+.card.fail{border:2px solid var(--danger)}
+.card.fail h3{font-size:14px;margin:14px 0 6px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px}
 .card h2{font-size:15px;margin:0 0 10px}
 .muted{color:var(--muted)}
@@ -116,12 +119,13 @@ table.t tr:hover td{background:#f7f9fc}
 .issue{padding:6px 10px;border-left:3px solid var(--line2);background:#fff;margin-bottom:4px;border-radius:0 6px 6px 0;font-size:13px}
 .issue.hard{border-left-color:var(--danger)}
 .issue.soft{border-left-color:#e8590c}
+.issue.estimate{border-left-color:var(--warn)}
 .issue.info{border-left-color:var(--accent)}
 .help p,.help li{max-width:760px}
 code{background:#f1f2f4;border-radius:4px;padding:1px 5px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2330;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;display:none;z-index:60}
 @media print{
-  header.top nav,.toolbar,.edits,.legend,.notice{display:none !important}
+  header.top nav,.toolbar,.edits,.legend,.notice:not(.danger){display:none !important}
   header.top{position:static;border:0}
   main{padding:0}
   section.tab{display:none !important}
@@ -250,13 +254,17 @@ function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block"
 // ---------- header ----------
 const hard = DATA.issues.filter(i => i.level === "hard");
 const soft = DATA.issues.filter(i => i.level === "soft");
+const estm = DATA.issues.filter(i => i.level === "estimate");
 const unc = S.staff.filter(s => (s.unconfirmed||[]).length).length + ((S.ward.unconfirmed||[]).length ? 1 : 0);
 const lockedN = Object.values(S.locks||{}).reduce((a, l) => a + l.length, 0);
 $("title").innerHTML = esc(S.ward.name) + " 勤務表<small>" + esc(days[0].full) + " 〜 " + esc(days[days.length-1].full) + "（" + S.staff.length + "人）</small>";
 document.title = S.ward.name + " 勤務表 " + days[0].full.slice(0,7);
 const badges = [];
-if (!S.schedule) badges.push(`<span class="badge info">勤務表は未作成（設定のみ）</span>`);
-else badges.push(hard.length ? `<button class="badge danger" data-go="issues">ルール違反 ${hard.length}件</button>` : `<span class="badge ok">✓ ルール違反なし</span>`);
+const FAIL = S.lastFailure || null;
+if (FAIL) badges.push(`<button class="badge danger" data-go="issues">✕ この条件では作れません（理由を見る）</button>`);
+if (!S.schedule) { if (!FAIL) badges.push(`<span class="badge info">勤務表は未作成（設定のみ）</span>`); }
+else badges.push(hard.length ? `<button class="badge danger" data-go="issues">未完成：ルール違反 ${hard.length}件</button>` : `<span class="badge ok">✓ ${estm.length ? "確定したルールはすべて満たしています" : "必須ルールをすべて満たしています"}</span>`);
+if (estm.length) badges.push(`<button class="badge warn" data-go="issues">推定の設定と合わない所 ${estm.length}件（要確認）</button>`);
 if (soft.length) badges.push(`<button class="badge warn" data-go="issues">希望どおりでない等 ${soft.length}件</button>`);
 if (unc) badges.push(`<button class="badge warn" data-go="settings">要確認の設定 ${unc}件</button>`);
 if (lockedN) badges.push(`<span class="badge info">固定セル ${lockedN}</span>`);
@@ -267,7 +275,14 @@ function showTab(name){
   document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
-if (S.stale) $("stale").innerHTML = `<div class="notice">設定が変わったため、この勤務表は古い設定で作られています。チャットで「作り直して」と頼むと、手で直したセルを残したまま調整します。</div>`;
+{
+  let note = "";
+  if (FAIL) note += `<div class="notice danger"><b>この条件では、ルールをすべて守る勤務表を作れませんでした。</b>${S.schedule ? "下に表示しているのは前回の勤務表です（今の条件では違反があります）。" : ""}<br>理由は「チェック結果」タブにあります。どの条件を変えるか決めて、チャットで伝えてください。</div>`;
+  else if (S.schedule && !hard.length && estm.length) note += `<div class="notice"><b>前月の表から推定した設定（要確認）のうち、${estm.length}か所は合わせられませんでした。</b>確定したルールはすべて満たしています。「チェック結果」で内容を見て、推定の設定が正しいか確認してください（設定を直すと作り直せます）。</div>`;
+  else if (S.schedule && hard.length) note += `<div class="notice danger"><b>この勤務表はルール違反が${hard.length}件あるため未完成です。</b>このまま使わないでください（赤い所が違反。内容は「チェック結果」タブ）。</div>`;
+  if (S.stale) note += `<div class="notice">設定が変わったため、この勤務表は古い設定で作られています。チャットで「作り直して」と頼むと、手で直したセルを残したまま調整します。</div>`;
+  $("stale").innerHTML = note;
+}
 
 // ---------- lookups ----------
 const issueCells = {};
@@ -599,7 +614,7 @@ const kv = [
   ["勤務方式", {two_shift:"2交代", three_shift:"3交代", mixed:"2交代・3交代混合"}[W.shiftSystem] || W.shiftSystem],
   ["最大連勤", W.maxConsecutiveWorkDays + "日" + ucTag("maxConsecutiveWorkDays")],
   ["夜勤明けの翌日", (W.nightAfterRest ? "休み" : "決めない") + ucTag("nightAfterRest")],
-  ["標準の公休数", (W.defaultDaysOff ?? DATA.defaultDaysOff) + "日" + (W.defaultDaysOff == null ? "<span class='muted'>（土日祝の数）</span>" : "")],
+  ["標準の公休数", (W.defaultDaysOff ?? DATA.defaultDaysOff) + "日" + (W.defaultDaysOff == null ? "<span class='muted'>（土日祝の数）</span>" : "") + ucTag("defaultDaysOff")],
   ["祝日扱い", (S.period.holidays || []).map(d => d.slice(5).replace("-", "/")).join("、") || "なし"],
   ["禁止の並び", S.forbidden.length ? S.forbidden.map(p => `${esc(p[0])}→${esc(p[1])}`).join("、") : "<span class='dash'>なし</span>"],
   ["組み合わせNG", S.avoidPairs.length ? S.avoidPairs.map(p => `${esc(p.staff[0])} × ${esc(p.staff[1])}（${p.scope === "all" ? "全勤務" : "夜勤"}）`).join("<br>") : "<span class='dash'>なし</span>"],
@@ -676,8 +691,16 @@ $("codeTable").innerHTML = "<tr><th>記号</th><th>名称</th><th>種類</th><th
 (function(){
   const CAT = {staffing: "配置人数", days_off: "公休数", limit: "回数の上下限", consecutive: "連勤", forbidden: "禁止の並び", sequence: "夜勤の流れ", availability: "勤務できない日・勤務", request: "希望", pair: "組み合わせNG", conflict: "設定の衝突"};
   let h = "";
+  if (FAIL) {
+    h += `<div class="card fail"><h2>✕ 勤務表を作れませんでした（${esc(FAIL.at)}）</h2><p>${esc(FAIL.note)}</p>`;
+    if (FAIL.hints && FAIL.hints.length) h += `<h3>原因の目安</h3>` + FAIL.hints.map(x => `<div class="issue hard">${esc(x)}</div>`).join("");
+    if (FAIL.problems && FAIL.problems.length) h += `<h3>いちばん近い案でも破ってしまうルール</h3>` + FAIL.problems.map(g =>
+      `<div class="issue-group"><h3>${esc(g.title)}（${g.items.length}か所）</h3>${g.items.map(x => `<div class="issue hard">${esc(x)}</div>`).join("")}</div>`).join("");
+    if (FAIL.suggestions && FAIL.suggestions.length) h += `<h3>${FAIL.suggestions[0].label.startsWith("次をまとめて") ? "試算：1つ変えるだけでは作れません。次をまとめて変えれば作れます" : "試算：次のどれか1つを変えれば作れます"}</h3>` + FAIL.suggestions.map(x => `<div class="issue info">${esc(x.label)}</div>`).join("");
+    h += `<p class="muted">ルール違反のある勤務表は作っていません。人を増やす・リーダーなどの設定を見直す・回数や人数の条件を変えるなど、どれにするか決めてチャットで伝えてください。</p></div>`;
+  }
   if (DATA.warnings.length) h += `<div class="card"><h2>お知らせ</h2>${DATA.warnings.map(w => `<div class="issue info">${esc(w)}</div>`).join("")}</div>`;
-  for (const [lvl, title] of [["hard", "ルール違反（直す必要あり）"], ["soft", "希望どおりでない・できれば避けたいこと"], ["info", "注意（前月からの続き・強制変更など）"]]) {
+  for (const [lvl, title] of [["hard", "ルール違反（直す必要あり）"], ["estimate", "前月から推定した設定と合わない所（要確認：推定の設定が正しいか確認してください）"], ["soft", "希望どおりでない・できれば避けたいこと"], ["info", "注意（前月からの続き・強制変更など）"]]) {
     const list = DATA.issues.filter(i => i.level === lvl);
     if (!list.length) continue;
     const groups = {};
@@ -685,7 +708,7 @@ $("codeTable").innerHTML = "<tr><th>記号</th><th>名称</th><th>種類</th><th
     h += `<div class="card"><h2>${title} ${list.length}件</h2>` + Object.entries(groups).map(([cat, items]) =>
       `<div class="issue-group"><h3>${CAT[cat] || cat}（${items.length}）</h3>${items.map(i => `<div class="issue ${lvl}">${esc(i.msg)}</div>`).join("")}</div>`).join("") + "</div>";
   }
-  if (!h) h = `<div class="card"><h2>✓ 問題は見つかりませんでした</h2><p class="muted">配置人数・連勤・公休数・勤務可否・希望をすべて満たしています。</p></div>`;
+  if (!h) h = S.schedule ? `<div class="card"><h2>✓ 問題は見つかりませんでした</h2><p class="muted">配置人数・連勤・公休数・勤務可否・希望をすべて満たしています。</p></div>` : `<div class="card"><h2>勤務表はまだ作っていません</h2></div>`;
   if (DATA.solveInfo) h += `<p class="muted" style="font-size:12px">最終作成: ${esc(DATA.generatedAt)}　${esc(DATA.solveInfo)}</p>`;
   $("issueList").innerHTML = h;
 })();

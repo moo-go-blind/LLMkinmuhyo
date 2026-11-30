@@ -72,11 +72,13 @@ class Engine:
         self.holiday_type = [v.is_holiday_type(d) for d in self.days]
         self.weekend_days = [d for d in range(self.D) if self.holiday_type[d]]
         self._build_staff_constraints()
+        self._build_estimated()
         self._build_rules()
         self._build_pairs()
         self._build_requests()
         self._build_prior()
         self._init_grid(load_schedule)
+        self._fix_req_off()
         self.base = None
         if base_schedule:
             self.base = []
@@ -160,6 +162,19 @@ class Engine:
                     self.warnings.append(f"{st['name']} の回数制限「{key}」は勤務記号にないため無視しました。")
             self.limits.append(lims)
 
+    def _build_estimated(self):
+        """前月の表から推定しただけ（要確認のまま）の設定。合わせられなくても表は出し、「要確認」として示す。"""
+        ward_unc = set(self.state["ward"].get("unconfirmed") or [])
+        self.est_staffing = "staffing" in ward_unc
+        self.lv_staffing = "estimate" if self.est_staffing else "hard"
+        self.est_off, self.est_limit, self.est_consec = [], [], []
+        for st in self.staff:
+            unc = set(st.get("unconfirmed") or [])
+            self.est_off.append("daysOff" in unc or (st.get("daysOff") is None and "defaultDaysOff" in ward_unc))
+            self.est_limit.append("limits" in unc)
+            self.est_consec.append("maxConsecutive" in unc
+                                   or (not st.get("maxConsecutive") and "maxConsecutiveWorkDays" in ward_unc))
+
     def _build_rules(self):
         rules = self.state.get("staffing", [])
         self.day_rules = []
@@ -195,7 +210,8 @@ class Engine:
                         if tag not in warned:
                             warned.add(tag)
                             self.warnings.append(
-                                ("日勤" if b == 0 else "夜勤") + "リーダー可の職員が未設定のため、リーダー人数の条件を一時的に外しています。"
+                                ("日勤" if b == 0 else "夜勤") + "リーダーができる人がまだ設定されていないため、"
+                                "リーダー人数の条件は今回使っていません（リーダー可の人を設定すると必ず守ります）。"
                             )
                         leader_min = 0
                     compiled.append(("band", b, _num(r.get("min")), _numn(r.get("max")), _num(r.get("nurseMin")),
@@ -328,6 +344,13 @@ class Engine:
                         self.grid[s][d] = self.idx[row[d]]
         self._rebuild_roots()
 
+    def _fix_req_off(self):
+        """休みしか置けない日を公休数の下限にするとき、有休・産休などで固定された日は数えない。"""
+        for s, st in enumerate(self.staff):
+            forced_off = sum(1 for d in range(self.D) if self.allowed[s][d] == [self.OFF]
+                             and not (self.locked[s][d] and self.grid[s][d] != self.OFF))
+            self.req_off[s] = max(self.v.staff_days_off(st), forced_off)
+
     def _lock_chain(self, s, d, c):
         for k, f in enumerate(self.follow[c]):
             t = d + 1 + k
@@ -456,12 +479,12 @@ class Engine:
                         if name == "看護師" and (lo - val) <= total_gap + 1e-9:
                             continue  # 総人数の不足と同じ内容は重ねて表示しない
                         if issues is not None:
-                            issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                            issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                                 msg=f"{cal.label(self.days[d])} {label}の{name}不足 {_fmt(val)}/{_fmt(lo)}人"))
                     if hi is not None and val > hi + 1e-9:
                         pen += HARD * (val - hi)
                         if issues is not None:
-                            issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                            issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                                 msg=f"{cal.label(self.days[d])} {label}の{name}超過 {_fmt(val)}/上限{_fmt(hi)}人"))
                 if key == 0 and mn and t > mn:
                     pen += W_BALANCE * (t - mn) ** 2
@@ -470,23 +493,26 @@ class Engine:
                 if mn and n < mn:
                     pen += HARD * (mn - n)
                     if issues is not None:
-                        issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                        issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                             msg=f"{cal.label(self.days[d])} 「{self.sym[key]}」不足 {n}/{_fmt(mn)}人"))
                 if mx is not None and n > mx:
                     pen += HARD * (n - mx)
                     if issues is not None:
-                        issues.append(Issue(level="hard", cat="staffing", day=self.days[d],
+                        issues.append(Issue(level=self.lv_staffing, cat="staffing", day=self.days[d],
                                             msg=f"{cal.label(self.days[d])} 「{self.sym[key]}」超過 {n}/上限{_fmt(mx)}人"))
         for a, b, scope in self.pairs:
             ca, cb = grid[a][d], grid[b][d]
-            if ca < 0 or cb < 0:
+            if ca < 0 or cb < 0 or count[ca] <= 0 or count[cb] <= 0:
                 continue
-            clash = ca == cb and (self.is_night[ca] if scope == "night" else self.work[ca] > 0)
-            if clash:
-                pen += W_PAIR
+            # 同じ時間帯（日勤帯・準夜帯・夜勤帯）に2人とも入っていたら NG。夜勤だけなら準夜帯・夜勤帯のみ
+            common = sorted(set(bands[ca]) & set(bands[cb]) & set((1, 2) if scope == "night" else (0, 1, 2)))
+            if common:
+                pen += W_PAIR * len(common)
                 if issues is not None:
+                    label = {0: "日勤帯", 1: "準夜帯", 2: "夜勤帯"}[common[0]]
                     issues.append(Issue(level="soft", cat="pair", day=self.days[d],
-                                        msg=f"{cal.label(self.days[d])} {self.staff[a]['name']}と{self.staff[b]['name']}が同じ「{self.sym[ca]}」"))
+                                        msg=f"{cal.label(self.days[d])} {self.staff[a]['name']}と{self.staff[b]['name']}が同じ{label}"
+                                            f"（{self.sym[ca]}・{self.sym[cb]}）"))
         return pen
 
     def staff_pen(self, s: int, issues: list | None = None) -> float:
@@ -504,7 +530,8 @@ class Engine:
         if req is not None and offs != req:
             pen += W_OFFDEV * abs(offs - req)
             if issues is not None:
-                issues.append(Issue(level="hard", cat="days_off", staff=name, msg=f"{name} 公休 {offs}日（必要 {req}日）"))
+                issues.append(Issue(level="estimate" if self.est_off[s] else "hard", cat="days_off", staff=name,
+                                    msg=f"{name} 公休 {offs}日（必要 {req}日）"))
         # 回数上下限
         for key, lo, hi, c in self.limits[s]:
             if c is None:
@@ -514,11 +541,11 @@ class Engine:
             if lo is not None and n < lo:
                 pen += HARD * (lo - n)
                 if issues is not None:
-                    issues.append(Issue(level="hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（下限 {lo}回）"))
+                    issues.append(Issue(level="estimate" if self.est_limit[s] else "hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（下限 {lo}回）"))
             if hi is not None and n > hi:
                 pen += HARD * (n - hi)
                 if issues is not None:
-                    issues.append(Issue(level="hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（上限 {hi}回）"))
+                    issues.append(Issue(level="estimate" if self.est_limit[s] else "hard", cat="limit", staff=name, msg=f"{name} {key} {n}回（上限 {hi}回）"))
         # 連勤・禁止の並び・夜勤後の流れ・勤務可否
         maxc = self.maxc[s]
         run = self.prior_run[s]
@@ -658,7 +685,8 @@ class Engine:
                 where = "前月末"
             else:
                 where = cal.label(first)
-            issues.append(Issue(level="info" if unavoidable else "hard", cat="consecutive", staff=name, day=first,
+            issues.append(Issue(level="info" if unavoidable else ("estimate" if self.est_consec[s] else "hard"),
+                                cat="consecutive", staff=name, day=first,
                                 msg=f"{name} {where}から{run}連勤（上限 {maxc}）" + ("：前月からの続きのため避けられません" if unavoidable else "")))
         return 0.0 if unavoidable else HARD * (run - maxc)
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""看護師勤務表スキル CLI（標準ライブラリのみ・Python 3.9+）
+"""看護師勤務表スキル CLI（Python 3.9+。勤務表の作成には scipy を使う）
 
   python3 kinmuhyo.py init --month 2027-01 [--from 前月.xlsx] [--ward 病棟名]
   python3 kinmuhyo.py inspect 前月.xlsx
   python3 kinmuhyo.py import-prev 前月.xlsx|.csv|.pdf [--map 記号=種類 ...]
   python3 kinmuhyo.py prev-template --prev-month 2026-12   （画像・スキャンPDFを書き起こす見本CSV）
   python3 kinmuhyo.py show [--staff 名前] [--unconfirmed] [--full]
-  python3 kinmuhyo.py generate [--seconds 20] [--seed 1] [--keep]
+  python3 kinmuhyo.py generate [--seconds 40] [--keep]
   python3 kinmuhyo.py edit '[{"op":"cell","staff":"青木","date":"12","code":"休"}]' [--regen]
   python3 kinmuhyo.py check
   python3 kinmuhyo.py restore 手で直した.xlsx|.csv|.html
@@ -25,11 +25,20 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from kmh import model  # noqa: E402
-from kmh.engine import solve  # noqa: E402
+from kmh.exact import SolverUnavailable, bottlenecks, solve_strict, suggest  # noqa: E402
 from kmh.export import read_back  # noqa: E402
 from kmh.importer import import_previous, inspect  # noqa: E402
 from kmh.ops import OpError, apply_ops  # noqa: E402
-from kmh.render import capacity_text, changed_cells, issues_text, paths_text, render_all, settings_text  # noqa: E402
+from kmh.render import (  # noqa: E402
+    capacity_text,
+    changed_cells,
+    failure_record,
+    failure_text,
+    issues_text,
+    paths_text,
+    render_all,
+    settings_text,
+)
 
 
 def _out(args) -> str:
@@ -49,11 +58,11 @@ def _parse_map(items) -> dict:
 def _finish(state, out_dir, head: list[str], solve_info: str = "", show_issues: bool = True):
     model.save(state, out_dir)
     result = render_all(state, out_dir, solve_info)
-    lines = list(head) + capacity_text(result.get("capacity"))
-    if show_issues and state.get("schedule"):
-        lines += issues_text(result["issues"])
-    elif result["issues"]:
-        lines += issues_text(result["issues"])
+    lines = list(head)
+    if show_issues:
+        lines += capacity_text(result.get("capacity"))
+        if result["issues"] or state.get("schedule"):
+            lines += issues_text(result["issues"])
     for w in result["warnings"]:
         lines.append(f"※ {w}")
     unc = sum(1 for s in state["staff"] if s["unconfirmed"])
@@ -147,6 +156,31 @@ def cmd_show(args):
     return 0
 
 
+def _strict(state, seconds, keep, seed=1):
+    """ルールを必ず守る表を作る。作れなければ (None, 失敗理由) を返す。"""
+    res = solve_strict(state, seconds=seconds, keep=keep, seed=seed)
+    if res["status"] in ("ok", "ok_estimated"):
+        return res, None
+    eng = res["engine"]
+    hints = bottlenecks(eng)
+    cap = eng.capacity() if state["staffing"] else None
+    if cap and cap["short"] > 0:
+        hints.insert(0, f"人手全体: 必要な勤務は延べ{cap['demand']}人日、公休などを除いて勤務できるのは延べ{cap['supply']}人日"
+                        f" → 約{cap['short']}人日足りません")
+    fail = failure_record(res, hints)
+    if res["status"] == "infeasible":
+        fail["suggestions"] = suggest(state, keep, res.get("near"), budget=min(45.0, seconds))
+    return res, fail
+
+
+def _ok_text(res) -> str:
+    if res["status"] == "ok_estimated":
+        return ("確定したルールはすべて満たしています。ただし前月から推定した設定（要確認）のうち"
+                f"{len(res['estimate'])}か所は合わせられませんでした → 下の[要確認]を伝え、推定の設定が正しいか確認してもらってください"
+                "（設定を直して --regen すると、その設定で作り直します）。")
+    return "必須ルールはすべて満たしています" + ("（希望などは最適）。" if res.get("optimal") else "（時間内でいちばん良い案）。")
+
+
 def cmd_generate(args):
     out = _out(args)
     state = model.load(out)
@@ -157,17 +191,24 @@ def cmd_generate(args):
         state["locks"] = {}
         state["forced"] = {}
     before = state.get("schedule") if args.keep else None
-    seconds = args.seconds if args.seconds is not None else (8.0 if args.keep and state.get("schedule") else 20.0)
-    schedule, eng, info = solve(state, seconds=seconds, seed=args.seed, keep=args.keep)
+    seconds = args.seconds if args.seconds is not None else 40.0
+    res, fail = _strict(state, seconds, args.keep, args.seed)
+    if fail:
+        state["lastFailure"] = fail
+        model.add_log(state, f"generate failed: {fail['status']}")
+        _finish(state, out, failure_text(fail), show_issues=False)
+        return 3
+    schedule = res["schedule"]
     state["schedule"] = schedule
     state["stale"] = False
-    model.add_log(state, f"generate keep={args.keep} seed={args.seed}")
+    state.pop("lastFailure", None)
+    model.add_log(state, f"generate keep={args.keep}")
     head = [f"勤務表を{'調整' if args.keep and before else '作成'}しました（{state['period']['start']}〜{state['period']['end']}、"
-            f"{len(state['staff'])}人、{info.get('seconds', 0)}秒）"]
-    moved = changed_cells(before, schedule, eng.days, state.get("locks") or {})
+            f"{len(state['staff'])}人、{res['seconds']}秒）。" + _ok_text(res)]
+    moved = changed_cells(before, schedule, res["engine"].days, state.get("locks") or {})
     if moved:
         head.append("自動で調整した他のセル: " + "、".join(moved))
-    _finish(state, out, head, solve_info=f"seed={args.seed} 反復{info.get('iterations', 0)}回")
+    _finish(state, out, head, solve_info="厳密計算" + ("（最適）" if res.get("optimal") else "（時間内の最良）"))
     return 0
 
 
@@ -195,12 +236,19 @@ def cmd_edit(args):
     model.add_log(new, "edit: " + " / ".join(msgs)[:200])
     if args.regen and new.get("schedule"):
         before = new["schedule"]
-        schedule, eng, info = solve(new, seconds=args.seconds or 8.0, seed=args.seed, keep=True)
-        new["schedule"] = schedule
+        res, fail = _strict(new, args.seconds or 40.0, True, args.seed)
+        if fail:
+            lines = ["この変更をすると、ルールをすべて守る勤務表を作れません。変更は反映していません（元の勤務表のまま）。",
+                     "依頼された変更: " + " / ".join(msgs)] + failure_text(fail)
+            print("\n".join(lines))
+            return 3
+        new["schedule"] = res["schedule"]
         new["stale"] = False
-        moved = changed_cells(before, schedule, eng.days, new.get("locks") or {})
-        head.append("勤務表を調整しました。" + ("自動で変えた他のセル: " + "、".join(moved) if moved else "他のセルは変更なし。"))
-        _finish(new, out, head, solve_info=f"keep seed={args.seed}")
+        new.pop("lastFailure", None)
+        moved = changed_cells(before, new["schedule"], res["engine"].days, new.get("locks") or {})
+        head.append("勤務表を調整しました。" + _ok_text(res)
+                    + ("自動で変えた他のセル: " + "、".join(moved) if moved else "他のセルは変更なし。"))
+        _finish(new, out, head, solve_info="厳密計算")
     else:
         _finish(new, out, head)
     return 0
@@ -285,9 +333,9 @@ def main(argv=None):
     sp.add_argument("--full", action="store_true")
     sp.set_defaults(func=cmd_show)
 
-    sp = sub.add_parser("generate", help="勤務表を作る（--keep で今の勤務表を活かして調整）")
-    sp.add_argument("--seconds", type=float)
-    sp.add_argument("--seed", type=int, default=1)
+    sp = sub.add_parser("generate", help="ルールをすべて守る勤務表を作る（作れなければ理由を出す。--keep で今の表を活かして調整）")
+    sp.add_argument("--seconds", type=float, help="計算時間の上限（秒、既定40）")
+    sp.add_argument("--seed", type=int, default=1, help="別案を作るとき 2, 3… を指定（同じ条件で違う並びの表）")
     sp.add_argument("--keep", action="store_true")
     sp.add_argument("--reset", action="store_true", help="手修正の固定をすべて外して作り直す")
     sp.set_defaults(func=cmd_generate)
@@ -313,6 +361,9 @@ def main(argv=None):
     args = p.parse_args(argv)
     try:
         return args.func(args) or 0
+    except SolverUnavailable as exc:
+        print(str(exc))
+        return 4
     except (ValueError, FileNotFoundError) as exc:
         print(f"エラー: {exc}")
         return 1
